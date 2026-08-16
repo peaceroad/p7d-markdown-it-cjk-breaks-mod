@@ -1,0 +1,27 @@
+[Markdown]
+漢！
+<https://example.com>
+
+[HTML]
+<p>漢！ <a href="https://example.com">https://example.com</a></p>
+
+[Markdown]
+<https://example.com/!?>
+A
+
+[HTML]
+<p><a href="https://example.com/!?">https://example.com/!?</a> A</p>
+
+[Markdown]
+https://example.com/:
+A
+
+[HTML]
+<p><a href="https://example.com/:">https://example.com/:</a> A</p>
+
+[Markdown]
+漢！
+https://example.com
+
+[HTML]
+<p>漢！ <a href="https://example.com">https://example.com</a></p>

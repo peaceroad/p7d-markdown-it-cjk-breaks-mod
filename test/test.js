@@ -1,6 +1,7 @@
-import assert from 'assert';
-import fs from 'fs';
-import path from 'path';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import mdit from 'markdown-it';
 import strongJa from '@peaceroad/markdown-it-strong-ja';
 
@@ -112,56 +113,56 @@ const mdCollapsedSingleTextSurrogateSpace = mdit({ html: true })
     spaceAfterPunctuation: 'half',
     spaceAfterPunctuationTargets: ['🈂']
   });
-const mdRemovedBreaksSpace = mdit({ html: true })
-  .use((mdInstance) => {
-    mdInstance.core.ruler.push('remove_softbreaks_for_test', (state) => {
-      for (const token of state.tokens) {
-        if (token.type !== 'inline' || !token.children) continue;
-        for (const child of token.children) {
-          if (child.type !== 'softbreak') continue;
-          child.type = 'text';
-          child.content = '';
-        }
+const removeSoftbreaksForTest = (mdInstance) => {
+  mdInstance.core.ruler.push('remove_softbreaks_for_test', (state) => {
+    for (const token of state.tokens) {
+      if (token.type !== 'inline' || !token.children) continue;
+      for (const child of token.children) {
+        if (child.type !== 'softbreak') continue;
+        child.type = 'text';
+        child.content = '';
       }
-    });
-  })
-  .use(cjkBreaks, {
-    either: true,
-    spaceAfterPunctuation: 'half'
+    }
   });
+};
+const removedBreaksOptions = { either: true, spaceAfterPunctuation: 'half' };
+const mdRemovedBreaksSpace = mdit({ html: true })
+  .use(removeSoftbreaksForTest)
+  .use(cjkBreaks, removedBreaksOptions);
+const mdRemovedBreaksLinkifySpace = mdit({ html: true, linkify: true })
+  .use(removeSoftbreaksForTest)
+  .use(cjkBreaks, removedBreaksOptions);
 
-let __dirname = path.dirname(new URL(import.meta.url).pathname);
-const isWindows = process.platform === 'win32';
-if (isWindows) {
-  __dirname = __dirname.replace(/^\/+/, '').replace(/\//g, '\\');
-}
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const fixturePath = (...parts) => path.join(__dirname, ...parts);
 
 const testData = {
-  standard: __dirname + path.sep + 'examples-standard.txt',
-  htmlFalse: __dirname + path.sep + 'html-false' + path.sep + 'examples-html-false.txt',
-  htmlFalseEither: __dirname + path.sep + 'html-false' + path.sep + 'examples-html-false-either.txt',
-  either: __dirname + path.sep + 'examples-either.txt',
-  spaceHalf: __dirname + path.sep + 'examples-space-half.txt',
-  spaceFull: __dirname + path.sep + 'examples-space-full.txt',
-  spaceHalfEither: __dirname + path.sep + 'examples-space-half-either.txt',
-  spaceCustom: __dirname + path.sep + 'examples-space-custom.txt',
-  spaceCustomLengths: __dirname + path.sep + 'examples-space-custom-lengths.txt',
-  spaceCustomFullwidthPairs: __dirname + path.sep + 'examples-space-custom-fullwidth-pairs.txt',
-  spaceCustomMixedTargets: __dirname + path.sep + 'examples-space-custom-mixed-targets.txt',
-  spaceAddTargets: __dirname + path.sep + 'examples-space-add-targets.txt',
-  spaceRemoveTargets: __dirname + path.sep + 'examples-space-remove-targets.txt',
-  spaceSurrogateTargets: __dirname + path.sep + 'examples-space-surrogate-targets.txt',
-  spaceSurrogatePairs: __dirname + path.sep + 'examples-space-surrogate-pairs.txt',
-  spaceInvalidTargets: __dirname + path.sep + 'examples-space-invalid-targets.txt',
-  spaceInvalidPlusAdd: __dirname + path.sep + 'examples-space-invalid-plus-add.txt',
-  spaceDisabledTargets: __dirname + path.sep + 'examples-space-disabled-targets.txt',
-  eitherNormalize: __dirname + path.sep + 'examples-eithere-and-normalizeSoftBreaks.txt',
-  strongJa: __dirname + path.sep + 'examples-strongJa-and-normalizeSoftBreaks.txt',
-  strongJaSpace: __dirname + path.sep + 'examples-strongJa-all-options.txt',
-  strongJaSpaceLate: __dirname + path.sep + 'examples-strongJa-all-options.txt',
-  astralDefault: __dirname + path.sep + 'examples-astral-default.txt',
-  astralEither: __dirname + path.sep + 'examples-astral-either.txt',
-  astralNormalizeSpace: __dirname + path.sep + 'examples-astral-normalize-space.txt'
+  standard: fixturePath('examples-standard.txt'),
+  htmlFalse: fixturePath('html-false', 'examples-html-false.txt'),
+  htmlFalseEither: fixturePath('html-false', 'examples-html-false-either.txt'),
+  either: fixturePath('examples-either.txt'),
+  spaceHalf: fixturePath('examples-space-half.txt'),
+  spaceFull: fixturePath('examples-space-full.txt'),
+  spaceHalfEither: fixturePath('examples-space-half-either.txt'),
+  spaceCustom: fixturePath('examples-space-custom.txt'),
+  spaceCustomLengths: fixturePath('examples-space-custom-lengths.txt'),
+  spaceCustomFullwidthPairs: fixturePath('examples-space-custom-fullwidth-pairs.txt'),
+  spaceCustomMixedTargets: fixturePath('examples-space-custom-mixed-targets.txt'),
+  spaceAddTargets: fixturePath('examples-space-add-targets.txt'),
+  spaceRemoveTargets: fixturePath('examples-space-remove-targets.txt'),
+  spaceSurrogateTargets: fixturePath('examples-space-surrogate-targets.txt'),
+  spaceSurrogatePairs: fixturePath('examples-space-surrogate-pairs.txt'),
+  spaceInvalidTargets: fixturePath('examples-space-invalid-targets.txt'),
+  spaceInvalidPlusAdd: fixturePath('examples-space-invalid-plus-add.txt'),
+  spaceDisabledTargets: fixturePath('examples-space-disabled-targets.txt'),
+  spaceRemovedBreaksLinkify: fixturePath('examples-space-removed-breaks-linkify.txt'),
+  eitherNormalize: fixturePath('examples-eithere-and-normalizeSoftBreaks.txt'),
+  strongJa: fixturePath('examples-strongJa-and-normalizeSoftBreaks.txt'),
+  strongJaSpace: fixturePath('examples-strongJa-all-options.txt'),
+  strongJaSpaceLate: fixturePath('examples-strongJa-all-options.txt'),
+  astralDefault: fixturePath('examples-astral-default.txt'),
+  astralEither: fixturePath('examples-astral-either.txt'),
+  astralNormalizeSpace: fixturePath('examples-astral-normalize-space.txt')
 };
 
 const getTestData = (pat) => {
@@ -267,6 +268,7 @@ pass = runTest(mdSpaceSurrogatePairs, testData.spaceSurrogatePairs, pass);
 pass = runTest(mdSpaceInvalidTargets, testData.spaceInvalidTargets, pass);
 pass = runTest(mdSpaceInvalidPlusAdd, testData.spaceInvalidPlusAdd, pass);
 pass = runTest(mdSpaceHalfDisabledTargets, testData.spaceDisabledTargets, pass);
+pass = runTest(mdRemovedBreaksLinkifySpace, testData.spaceRemovedBreaksLinkify, pass);
 pass = runTest(mdEitherNormalize, testData.eitherNormalize, pass);
 pass = runTest(mdStrongJa, testData.strongJa, pass);
 pass = runTest(mdStrongJaSpace, testData.strongJaSpace, pass);
@@ -322,6 +324,31 @@ pass = runDirectTest(
   repeatedInlineCodeHtml,
   pass
 );
+pass = runAssertionTest('dense-spacing-preserves-children-array-identity', () => {
+  let originalChildren;
+  let transformedChildren;
+  const identityProcessor = mdit({ html: true })
+    .use((mdInstance) => {
+      mdInstance.core.ruler.push('prepare_dense_spacing_identity_test', (state) => {
+        const inline = state.tokens.find((token) => token.type === 'inline');
+        originalChildren = inline.children;
+        for (const child of inline.children) {
+          if (child.type !== 'softbreak') continue;
+          child.type = 'text';
+          child.content = '';
+        }
+      });
+    })
+    .use(cjkBreaks, { either: true, spaceAfterPunctuation: 'half' })
+    .use((mdInstance) => {
+      mdInstance.core.ruler.push('capture_dense_spacing_identity_test', (state) => {
+        transformedChildren = state.tokens.find((token) => token.type === 'inline').children;
+      });
+    });
+
+  assert.strictEqual(identityProcessor.render(repeatedInlineCodeSource), repeatedInlineCodeHtml);
+  assert.strictEqual(transformedChildren, originalChildren);
+}, pass);
 const repeatedCollapsedSource = Array.from({ length: 40 }, () => '🈂\nA').join('\n');
 const repeatedCollapsedHtml = '<p>' + Array.from({ length: 40 }, () => '🈂 A').join('') + '</p>\n';
 pass = runDirectTest(
@@ -332,7 +359,7 @@ pass = runDirectTest(
   pass
 );
 pass = runDirectTest(
-  'direct-backslash-space-hardbreak-14-3',
+  'direct-backslash-space-hardbreak-parity',
   mdSpaceHalfEither,
   '漢！\\  \nB',
   '<p>漢！\\<br>\nB</p>\n',
@@ -360,7 +387,7 @@ pass = runDirectTest(
   pass
 );
 pass = runParityTest(
-  'markdown-it-14.2.0-astral-delimiter-parity',
+  'astral-delimiter-parity',
   [md, mdEither, mdEitherNormalize, mdSpaceHalfEither],
   [
     'a*😀*a',
@@ -412,6 +439,16 @@ pass = runAssertionTest('punctuation-option-resolution-matrix', () => {
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 'half', spaceAfterPunctuationTargets: [] }), withoutSpace);
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 'half', spaceAfterPunctuationTargets: null }), withoutSpace);
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 'half', spaceAfterPunctuationTargets: false }), withoutSpace);
+  assert.strictEqual(renderWith({
+    spaceAfterPunctuation: 'half',
+    spaceAfterPunctuationTargets: [],
+    spaceAfterPunctuationTargetsAdd: '！'
+  }), withoutSpace);
+  assert.strictEqual(renderWith({
+    spaceAfterPunctuation: 'half',
+    spaceAfterPunctuationTargets: null,
+    spaceAfterPunctuationTargetsAdd: '！'
+  }), withoutSpace);
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 'half', spaceAfterPunctuationTargets: ['?'] }), withoutSpace);
   assert.strictEqual(renderWith({
     spaceAfterPunctuation: 'half',
@@ -441,6 +478,27 @@ pass = runAssertionTest('boundary-classification-matrix', () => {
   assert.strictEqual(eitherProcessor.render('가\nA'), '<p>가\nA</p>\n');
   assert.strictEqual(eitherProcessor.render('😀\nA'), '<p>😀\nA</p>\n');
 }, pass);
+pass = runAssertionTest('markdown-it-15-public-api-and-reference-metadata', () => {
+  const mdInstance = mdit({ html: true });
+  assert.strictEqual(typeof mdit.Token, 'function');
+  assert.strictEqual(typeof mdit.StateCore, 'function');
+  assert.strictEqual(mdInstance.inline.State, mdit.StateInline);
+  assert.strictEqual(typeof mdInstance.utils.isWhiteSpace, 'function');
+
+  const source = '漢！\n[label][ref]\n\n[ref]: /url';
+  const inline = mdRemovedBreaksSpace.parse(source, {}).find((token) => token.type === 'inline');
+  const linkOpenIndex = inline.children.findIndex((token) => token.type === 'link_open');
+  const linkOpen = inline.children[linkOpenIndex];
+  const insertedSpace = inline.children[linkOpenIndex - 1];
+
+  assert.strictEqual(linkOpen.meta.label, 'REF');
+  assert.strictEqual(Object.getPrototypeOf(linkOpen.meta), null);
+  assert.strictEqual(insertedSpace.type, 'text');
+  assert.strictEqual(insertedSpace.content, ' ');
+  assert.strictEqual(insertedSpace.meta, null);
+  assert.strictEqual(insertedSpace.level, linkOpen.level);
+  assert.strictEqual(mdRemovedBreaksSpace.render(source), '<p>漢！ <a href="/url">label</a></p>\n');
+}, pass);
 pass = runAssertionTest('normalize-softbreak-token-metadata', () => {
   const metadataProcessor = mdit({ html: true })
     .use((mdInstance) => {
@@ -449,7 +507,7 @@ pass = runAssertionTest('normalize-softbreak-token-metadata', () => {
         const text = new state.Token('text', 'source-tag', 0);
         text.content = 'A\nB';
         text.level = 3;
-        text.meta = { source: 'test' };
+        text.meta = Object.assign(Object.create(null), { source: 'test', label: 'REF' });
         text.attrs = [['data-source', 'test']];
         text.map = [4, 6];
         text.block = true;
@@ -468,7 +526,8 @@ pass = runAssertionTest('normalize-softbreak-token-metadata', () => {
   assert.deepStrictEqual(inline.children.map((token) => token.info), ['source-info', '', 'source-info']);
   for (const token of inline.children) {
     assert.strictEqual(token.level, 3);
-    assert.deepStrictEqual(token.meta, { source: 'test' });
+    assert.deepStrictEqual({ ...token.meta }, { source: 'test', label: 'REF' });
+    assert.strictEqual(Object.getPrototypeOf(token.meta), null);
     assert.deepStrictEqual(token.attrs, [['data-source', 'test']]);
     assert.deepStrictEqual(token.map, [4, 6]);
     assert.strictEqual(token.block, true);

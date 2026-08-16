@@ -82,7 +82,7 @@ function create_punctuation_config(targets) {
 
 
 function resolve_punctuation_space_option(opts) {
-  if (!opts || !opts.spaceAfterPunctuation) return '';
+  if (!opts.spaceAfterPunctuation) return '';
 
   var option = opts.spaceAfterPunctuation;
   if (option === 'half') return ' ';
@@ -100,8 +100,6 @@ function normalize_punctuation_target_list(value) {
 
 
 function resolve_punctuation_targets(opts) {
-  if (!opts) return DEFAULT_PUNCTUATION_CONFIG;
-
   var hasCustomTargets = Object.prototype.hasOwnProperty.call(opts, 'spaceAfterPunctuationTargets');
   var addTargets = opts.spaceAfterPunctuationTargetsAdd;
   var removeTargets = opts.spaceAfterPunctuationTargetsRemove;
@@ -150,7 +148,7 @@ function resolve_punctuation_targets(opts) {
 
 
 function matches_punctuation_sequence(trailing, punctuationConfig, skipEndCharCheck) {
-  if (!trailing || !punctuationConfig || punctuationConfig.maxLength === 0) return false;
+  if (!trailing) return false;
 
   var sequences = punctuationConfig.sequences;
   var lengths = punctuationConfig.lengths;
@@ -430,7 +428,7 @@ function create_softbreak_token(TokenConstructor, source) {
 
 function copy_token_base(target, source) {
   target.level = source.level;
-  target.meta = source.meta ? Object.assign({}, source.meta) : source.meta;
+  target.meta = clone_token_meta(source.meta);
   target.block = source.block;
   target.hidden = source.hidden;
   target.markup = source.markup;
@@ -438,6 +436,13 @@ function copy_token_base(target, source) {
   target.children = source.children;
   target.attrs = source.attrs ? source.attrs.slice() : source.attrs;
   target.map = source.map ? source.map.slice() : source.map;
+}
+
+
+function clone_token_meta(meta) {
+  if (!meta || typeof meta !== 'object') return meta;
+  if (Array.isArray(meta)) return meta.slice();
+  return Object.assign(Object.create(Object.getPrototypeOf(meta)), meta);
 }
 
 
@@ -460,10 +465,10 @@ function apply_missing_punctuation_spacing(tokens, inlineToken, punctuationSpace
     if (!endCharMap[endChar]) continue;
     if (!matches_punctuation_sequence(current.content, punctuationConfig, true)) continue;
 
-    var nextInfo = find_next_visible_token(tokens, idx + 1);
+    var nextInfo = find_next_visible_token_before_break(tokens, idx + 1);
     if (!nextInfo) continue;
-    if (nextInfo.token.type === 'text' && has_leading_whitespace(nextInfo.token.content)) continue;
-    if (nextInfo.hasActiveBreak) continue;
+    var visibleToken = nextInfo.visibleToken || nextInfo.token;
+    if (visibleToken.type === 'text' && has_leading_whitespace(visibleToken.content)) continue;
 
     if (!rawSearchState) rawSearchState = { pos: 0 };
     if (!raw_boundary_includes_newline(
@@ -492,8 +497,6 @@ function apply_missing_punctuation_spacing(tokens, inlineToken, punctuationSpace
 }
 
 function raw_boundary_includes_newline(source, beforeFragment, betweenFragment, afterFragment, state) {
-  if (!source || !afterFragment) return false;
-  if (!beforeFragment) return false;
   var beforeBoundary = betweenFragment ? beforeFragment + betweenFragment : beforeFragment;
   var newlinePositions = get_newline_positions(source, state);
   var startIndex = state.newlineIndex || 0;
@@ -515,21 +518,37 @@ function raw_boundary_includes_newline(source, beforeFragment, betweenFragment, 
 }
 
 
-function find_next_visible_token(tokens, startIdx) {
-  var hasActiveBreak = false;
+function find_next_visible_token_before_break(tokens, startIdx) {
   var betweenMarkup = '';
   for (var idx = startIdx; idx < tokens.length; idx++) {
     var token = tokens[idx];
     if (!token) continue;
-    if (!hasActiveBreak && (token.type === 'softbreak' || token.type === 'hardbreak' || (token.type === 'text' && token.content === '\n'))) {
-      hasActiveBreak = true;
+    if (token.type === 'softbreak' || token.type === 'hardbreak' ||
+      (token.type === 'text' && token.content === '\n')) {
+      return null;
+    }
+    if (token.type === 'link_open' && token.markup === 'linkify') {
+      var linkTextToken = tokens[idx + 1];
+      if (linkTextToken && linkTextToken.type === 'text' && linkTextToken.content) {
+        return {
+          index: idx,
+          token: token,
+          visibleToken: linkTextToken,
+          fragment: linkTextToken.content,
+          betweenMarkup: betweenMarkup
+        };
+      }
     }
     var fragment = derive_after_fragment(token);
     if (!fragment) {
-      if (token.markup) betweenMarkup += token.markup;
+      if (token.type === 'link_close' && token.markup === 'autolink') {
+        betweenMarkup += '>';
+      } else if (token.markup && token.markup !== 'linkify') {
+        betweenMarkup += token.markup;
+      }
       continue;
     }
-    return { index: idx, token: token, fragment: fragment, hasActiveBreak: hasActiveBreak, betweenMarkup: betweenMarkup };
+    return { index: idx, token: token, fragment: fragment, betweenMarkup: betweenMarkup };
   }
   return null;
 }
@@ -538,8 +557,8 @@ function find_next_visible_token(tokens, startIdx) {
 function get_newline_positions(source, state) {
   if (state.newlinePositions) return state.newlinePositions;
   var newlinePositions = [];
-  for (var idx = 0; idx < source.length; idx++) {
-    if (source.charCodeAt(idx) === 0x0A) newlinePositions.push(idx);
+  for (var idx = source.indexOf('\n'); idx !== -1; idx = source.indexOf('\n', idx + 1)) {
+    newlinePositions.push(idx);
   }
   state.newlinePositions = newlinePositions;
   return newlinePositions;
@@ -563,7 +582,6 @@ function matches_raw_newline_boundary(source, newlinePos, beforeBoundary, afterF
 
 
 function derive_after_fragment(token) {
-  if (!token) return '';
   if (token.type === 'text' || token.type === 'html_inline' || token.type === 'code_inline') {
     if (token.type !== 'code_inline') return token.content || '';
     var fragments = [];
@@ -575,15 +593,14 @@ function derive_after_fragment(token) {
     return fragments.length > 0 ? fragments : '';
   }
   if (token.type === 'image') return '![';
-  if (token.type === 'link_open') return token.markup || '[';
+  if (token.type === 'link_open') {
+    if (token.markup === 'autolink') return '<';
+    if (token.markup === 'linkify') return '';
+    return token.markup || '[';
+  }
   if (token.nesting === 1 && token.markup) return token.markup;
   if (token.type === 'inline') return token.content || '';
   return '';
-}
-
-
-function insert_space_token(tokens, insertIndex, referenceToken, punctuationSpace) {
-  tokens.splice(insertIndex, 0, create_space_token(referenceToken, punctuationSpace));
 }
 
 
@@ -591,16 +608,7 @@ function create_space_token(referenceToken, punctuationSpace) {
   var TokenConstructor = referenceToken.constructor;
   var spaceToken = new TokenConstructor('text', '', 0);
   spaceToken.content = punctuationSpace;
-  spaceToken.markup = '';
-  spaceToken.info = '';
-  spaceToken.tag = '';
-  spaceToken.block = false;
-  spaceToken.hidden = false;
   spaceToken.level = referenceToken.level;
-  spaceToken.meta = referenceToken.meta ? Object.assign({}, referenceToken.meta) : referenceToken.meta;
-  spaceToken.children = null;
-  spaceToken.attrs = null;
-  spaceToken.map = null;
   return spaceToken;
 }
 
@@ -608,33 +616,31 @@ function create_space_token(referenceToken, punctuationSpace) {
 function apply_space_insertions(tokens, insertions, punctuationSpace) {
   if (!insertions) return;
   if (!Array.isArray(insertions)) {
-    insert_space_token(tokens, insertions.index, insertions.token, punctuationSpace);
+    tokens.splice(insertions.index, 0, create_space_token(insertions.token, punctuationSpace));
     return;
   }
-  // Descending splices are cheaper for a few local edits; dense edits are
-  // rebuilt once so each remaining token is moved at most once.
+  // Descending splices are cheaper for a few local edits; dense edits shift
+  // in place so each remaining token is moved at most once.
   if (insertions.length < SPACE_INSERTION_REBUILD_THRESHOLD) {
     for (var reverseIdx = insertions.length - 1; reverseIdx >= 0; reverseIdx--) {
       var insertion = insertions[reverseIdx];
-      insert_space_token(tokens, insertion.index, insertion.token, punctuationSpace);
+      tokens.splice(insertion.index, 0, create_space_token(insertion.token, punctuationSpace));
     }
     return;
   }
 
-  var rebuilt = [];
-  var insertionIndex = 0;
-  for (var idx = 0; idx < tokens.length; idx++) {
-    if (insertionIndex < insertions.length && insertions[insertionIndex].index === idx) {
-      var pending = insertions[insertionIndex];
-      rebuilt.push(create_space_token(pending.token, punctuationSpace));
-      insertionIndex++;
+  // Grow once and shift from the end so dense edits retain the token-array
+  // identity without allocating and copying through an intermediate array.
+  var readIdx = tokens.length - 1;
+  var writeIdx = tokens.length + insertions.length - 1;
+  var insertionIdx = insertions.length - 1;
+  tokens.length = writeIdx + 1;
+  for (; readIdx >= 0; readIdx--) {
+    tokens[writeIdx--] = tokens[readIdx];
+    if (insertionIdx >= 0 && insertions[insertionIdx].index === readIdx) {
+      var pending = insertions[insertionIdx--];
+      tokens[writeIdx--] = create_space_token(pending.token, punctuationSpace);
     }
-    rebuilt.push(tokens[idx]);
-  }
-
-  tokens.length = 0;
-  for (var outIdx = 0; outIdx < rebuilt.length; outIdx++) {
-    tokens.push(rebuilt[outIdx]);
   }
 }
 
@@ -644,12 +650,15 @@ function apply_single_text_token_spacing(tokens, inlineToken, punctuationSpace, 
   if (!token || token.type !== 'text' || !token.content) return;
   var maxPunctuationLength = punctuationConfig.maxLength;
 
-  var segments = inlineToken.content.split('\n');
+  var source = inlineToken.content;
   var cumulativeLength = 0;
   var insertionPositions = null;
-  for (var segIdx = 0; segIdx < segments.length - 1; segIdx++) {
-    var leftRaw = segments[segIdx];
-    var rightRaw = segments[segIdx + 1];
+  var leftStart = 0;
+  for (var newlinePos = source.indexOf('\n'); newlinePos !== -1;) {
+    var rightStart = newlinePos + 1;
+    var nextNewline = source.indexOf('\n', rightStart);
+    var leftRaw = source.slice(leftStart, newlinePos);
+    var rightRaw = source.slice(rightStart, nextNewline === -1 ? source.length : nextNewline);
     var tail = extract_visible_tail(leftRaw, maxPunctuationLength);
     var nextChar = extract_visible_head(rightRaw);
     var shouldInsert = tail &&
@@ -669,6 +678,8 @@ function apply_single_text_token_spacing(tokens, inlineToken, punctuationSpace, 
     }
 
     cumulativeLength += leftRaw.length;
+    leftStart = rightStart;
+    newlinePos = nextNewline;
   }
 
   if (!insertionPositions) return;
@@ -726,12 +737,13 @@ export default function cjk_breaks_plugin(md, opts) {
   if (md[INSTALL_FLAG]) return;
 
   var options = opts || {};
+  var normalizeSoftBreaks = !!options.normalizeSoftBreaks;
   var punctuationSpace = resolve_punctuation_space_option(options);
   var punctuationConfig = punctuationSpace ? resolve_punctuation_targets(options) : null;
   var ctx = {
     either: !!options.either,
-    normalizeSoftBreaks: !!options.normalizeSoftBreaks,
-    considerInlineBoundaries: !options.normalizeSoftBreaks,
+    normalizeSoftBreaks: normalizeSoftBreaks,
+    considerInlineBoundaries: !normalizeSoftBreaks,
     punctuationSpace: punctuationSpace,
     punctuationConfig: punctuationConfig
   };
@@ -747,6 +759,6 @@ export default function cjk_breaks_plugin(md, opts) {
     }
   }
 
-  md[INSTALL_FLAG] = true;
   md.core.ruler.push('cjk_breaks', cjk_breaks);
+  md[INSTALL_FLAG] = true;
 }

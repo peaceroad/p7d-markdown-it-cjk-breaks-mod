@@ -8,7 +8,8 @@ This repository powers the `markdown-it-cjk-breaks` plugin. The notes below focu
    - `resolve_punctuation_targets` builds a deduplicated lookup set (tracking the longest target length) based on defaults or `spaceAfterPunctuationTargets` (which replaces defaults), then applies `spaceAfterPunctuationTargetsAdd` and `spaceAfterPunctuationTargetsRemove`; it returns `null` when targets are explicitly disabled (`[]`, `null`, or `false`). Defaults are `['！', '？', '⁉', '！？', '？！', '!?', '?!', '.', ':']`, and when no target overrides are present the cached default config is reused.
    - Context (`ctx`) stores derived booleans such as `either`, `normalizeSoftBreaks`, and `considerInlineBoundaries` (true only when `normalizeSoftBreaks` is false), plus cached punctuation data (`punctuationSpace`, `punctuationConfig`). `punctuationConfig` carries `maxLength`, an `endCharMap` for fast last-character short-circuit checks, and pre-sorted `lengths` to avoid unnecessary suffix scans.
 2. **Rule registration**
-   - `cjk_breaks_plugin` guards against missing `md.core.ruler`, installs at most one core rule named `cjk_breaks` per `MarkdownIt` instance, and uses first-install-wins semantics for repeated `.use(...)` calls on the same instance. All heavy lifting happens during this pass over inline tokens.
+   - `cjk_breaks_plugin` guards against missing `md.core.ruler`, installs at most one core rule named `cjk_breaks` per `MarkdownIt` instance, and uses first-install-wins semantics for repeated `.use(...)` calls on the same instance. The install sentinel is set only after rule registration succeeds. All heavy lifting happens during this pass over inline tokens.
+   - The current development and compatibility matrix targets markdown-it 15. Runtime code still obtains token constructors from live tokens instead of importing markdown-it internals.
 3. **Inline preprocessing**
    - For each inline token list, `process_inlines` optionally calls `normalize_text_tokens`, rebuilding token lists to split newline-containing text nodes back into `softbreak` tokens so downstream logic has consistent boundaries.
    - Utility helpers (`append_split_text_token`, `clone_text_token`, `create_softbreak_token`) preserve token metadata (levels, attrs, meta) when rewriting nodes via `copy_token_base`.
@@ -19,15 +20,16 @@ This repository powers the `markdown-it-cjk-breaks` plugin. The notes below focu
    - Inline-boundary gaps (caused by removed empty text nodes) can be respected by toggling `considerInlineBoundaries`.
 5. **Punctuation spacing injection**
    - When a break is removed, we only then check whether the trailing fragment matched a target sequence and, if the next glyph is printable ASCII or wide/fullwidth, emit the configured spacing token in place of the break.
-   - A second pass (`apply_missing_punctuation_spacing`) ensures punctuation followed by inline markup still receives spacing by scanning ahead to the next visible fragment and verifying that the raw source contained a newline boundary, while skipping cases where a `softbreak` is still present between tokens.
-   - `apply_missing_punctuation_spacing` queues verified insertions, uses descending splices for small edit sets, and rebuilds the token array once for dense edit sets to avoid repeated tail shifts.
+   - A second pass (`apply_missing_punctuation_spacing`) ensures punctuation followed by inline markup still receives spacing by scanning ahead to the next visible fragment and verifying that the raw source contained a newline boundary, while stopping at active `softbreak` or `hardbreak` tokens.
+   - `apply_missing_punctuation_spacing` queues verified insertions, uses descending splices for small edit sets, and grows/shifts the existing token array backward once for dense edit sets. This avoids repeated tail shifts and preserves the children-array identity without an intermediate array.
    - `apply_missing_punctuation_spacing` short-circuits to `apply_single_text_token_spacing` when the inline children already collapsed to one text token, avoiding an unnecessary scan loop.
-   - `apply_single_text_token_spacing` handles degenerate cases where the entire inline content collapsed into a single text token and rebuilds its content once when multiple boundaries need spacing.
+   - `apply_single_text_token_spacing` handles degenerate cases where the entire inline content collapsed into a single text token, walks raw lines with `indexOf` rather than allocating a full split array, and rebuilds its content once when multiple boundaries need spacing.
 6. **Supporting helpers**
-   - `raw_boundary_includes_newline` tracks search positions so repeated lookups remain linear-time, consumes precomputed boundary fragments instead of rescanning the token range, and now narrows raw verification to known newline offsets rather than broad substring search.
-   - `derive_after_fragment` can return candidate fragments (e.g., inline code markup, link/autolink markup) to improve raw matching.
-   - `find_next_visible_token` reports both `hasActiveBreak` and accumulated `betweenMarkup`, so visible-token discovery, break-presence checks, and middle-markup collection are done in one pass.
-   - `insert_space_token` abstracts whitespace injection.
+   - `raw_boundary_includes_newline` caches newline offsets per inline token, advances its search cursor after verified matches, consumes precomputed boundary fragments instead of rescanning the token range, and fails closed when the raw boundary cannot be proven.
+   - `derive_after_fragment` can return candidate fragments (e.g., inline code and link/autolink markup) to improve raw matching; linkified URLs use their following visible text as the raw fragment because `linkify` is token metadata rather than literal source markup.
+   - `find_next_visible_token_before_break` stops immediately at an active `softbreak`/`hardbreak`; otherwise it discovers the next visible fragment while collecting intervening markup in one pass.
+   - Synthetic spacing tokens use markdown-it token defaults and inherit only the structural `level`; they must not inherit semantic metadata such as markdown-it 15 reference labels from the following token.
+   - `clone_token_meta` preserves the source metadata object's prototype, including markdown-it 15's null-prototype reference metadata, while splitting text tokens.
    - `append_split_text_token` can reuse the original `text` token for one retained text segment and appends split results directly into the target array, reducing allocations when `normalizeSoftBreaks` is enabled.
 
 ## reminders

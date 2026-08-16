@@ -103,7 +103,7 @@ md.render('**漢**\nb');
 ## Behavior Notes
 
 - Break suppression follows CSS Text Level 3 style rules used by upstream: ZWSP-adjacent breaks are removed first; otherwise width-class checks are applied with Hangul exclusion.
-- With markdown-it 14.2.0, emphasis/strike delimiter parsing is left to upstream markdown-it, including its code-point-aware astral-character flanking checks. This plugin runs later as a core token transform and keeps parity with plain markdown-it whenever no CJK break is removed.
+- Emphasis/strike delimiter parsing is left to upstream markdown-it, including its code-point-aware astral-character flanking checks. This plugin runs later as a core token transform and keeps parity with plain markdown-it whenever no CJK break is removed.
 - Adjacent inline characters are read as Unicode code points, not as isolated UTF-16 code units. Astral Han characters such as `𠀋` are treated through their East Asian Width class and therefore participate in CJK break suppression. Emoji/symbols are not treated as Japanese/CJK context unconditionally; only the existing `F`/`W`/`H` width-class rule can make them participate.
 - Punctuation spacing is never global formatting. It only runs when this plugin actually removes the break.
 - The second punctuation pass handles inline markup boundaries (inline code, links/autolinks, images, inline HTML) when a raw newline boundary is verifiably present.
@@ -113,6 +113,7 @@ md.render('**漢**\nb');
 ## Compatibility
 
 - Module format: ESM (`"type": "module"`).
+- The current development and compatibility matrix targets markdown-it 15.
 - Runtime: works in Node.js ESM environments and browser/VSCode bundling setups that support ESM dependencies.
 - Runtime plugin code uses no Node-only APIs (`fs`, `path`, etc.); those are confined to tests.
 - Plugin installation is `first-install-wins`: repeated `.use(cjkBreaks, newOptions)` on the same `MarkdownIt` instance is ignored. Recreate the instance to change options.
