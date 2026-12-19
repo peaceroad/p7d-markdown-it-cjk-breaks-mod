@@ -82,3 +82,55 @@ Hello:
 <span class="note">メモ</span>
 [HTML]
 <p>漢！ <span class="note">メモ</span></p>
+
+[Markdown]
+漢！`前`漢！
+`後`
+[HTML]
+<p>漢！<code>前</code>漢！ <code>後</code></p>
+
+[Markdown]
+漢！
+`前`漢！`後`
+[HTML]
+<p>漢！ <code>前</code>漢！<code>後</code></p>
+
+[Markdown]
+漢！[前](a)漢！
+[後](b)
+[HTML]
+<p>漢！<a href="a">前</a>漢！ <a href="b">後</a></p>
+
+[Markdown]
+漢！`前`
+字
+[HTML]
+<p>漢！<code>前</code>字</p>
+
+[Markdown]
+前\
+漢！
+`後`
+[HTML]
+<p>前<br>
+漢！ <code>後</code></p>
+
+[Markdown]
+漢！
+`前
+後`漢！`同じ行`
+[HTML]
+<p>漢！ <code>前 後</code>漢！<code>同じ行</code></p>
+
+[Markdown]
+漢！![図](/a)
+字
+[HTML]
+<p>漢！<img src="/a" alt="図">字</p>
+
+[Markdown]
+`漢！`漢！
+`前
+後`
+[HTML]
+<p><code>漢！</code>漢！ <code>前 後</code></p>

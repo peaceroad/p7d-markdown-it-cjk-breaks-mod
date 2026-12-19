@@ -39,7 +39,7 @@ The options below are extensions added by this project:
 - `spaceAfterPunctuation`  
   Type: `'half' | 'full' | string`  
   Default: disabled  
-  Insert spacing only when this plugin removes a break after a target sequence. `'half'` => `' '`, `'full'` => `\u3000`.
+  Insert spacing at a removed line break after a target sequence. `'half'` => `' '`, `'full'` => `\u3000`.
 - `spaceAfterPunctuationTargets`  
   Type: `string | string[] | [] | null | false`  
   Default: `['！', '？', '⁉', '！？', '？！', '!?', '?!', '.', ':']`  
@@ -81,8 +81,8 @@ const mdCustom = MarkdownIt({ html: true }).use(cjkBreaks, {
   spaceAfterPunctuationTargets: ['??']
 });
 
-mdCustom.render('Hello??\nWorld');
-// <p>Hello?? World</p>
+mdCustom.render('Hello??\n世界');
+// <p>Hello?? 世界</p>
 ```
 
 ## Softbreak Normalization Example
@@ -105,10 +105,9 @@ md.render('**漢**\nb');
 - Break suppression follows CSS Text Level 3 style rules used by upstream: ZWSP-adjacent breaks are removed first; otherwise width-class checks are applied with Hangul exclusion.
 - Emphasis/strike delimiter parsing is left to upstream markdown-it, including its code-point-aware astral-character flanking checks. This plugin runs later as a core token transform and keeps parity with plain markdown-it whenever no CJK break is removed.
 - Adjacent inline characters are read as Unicode code points, not as isolated UTF-16 code units. Astral Han characters such as `𠀋` are treated through their East Asian Width class and therefore participate in CJK break suppression. Emoji/symbols are not treated as Japanese/CJK context unconditionally; only the existing `F`/`W`/`H` width-class rule can make them participate.
-- Punctuation spacing is never global formatting. It only runs when this plugin actually removes the break.
-- The second punctuation pass handles inline markup boundaries (inline code, links/autolinks, images, inline HTML) when a raw newline boundary is verifiably present.
-- Matching is fail-closed: if raw boundary reconstruction cannot be proven, no space is inserted.
-- If a `softbreak` is still active between candidate tokens, spacing insertion is skipped.
+- Punctuation targets control spacing after break removal. They do not change which breaks are removed. For example, `Hello??\nWorld` retains the newline even with `either: true` and `??` as a target.
+- Inline code and images between punctuation and a break end the punctuation match. Repeating the same text and markup elsewhere in the paragraph does not make a same-line boundary eligible for spacing.
+- If an earlier rule removed a break, the plugin checks the original Markdown before adding missing spacing. An active `softbreak` or `hardbreak` blocks this check. For text merged into one token, the content must match the original source with only the newlines removed.
 
 ## Compatibility
 

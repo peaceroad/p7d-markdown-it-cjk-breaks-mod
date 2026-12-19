@@ -6,6 +6,30 @@
 <p>漢！ <a href="https://example.com">https://example.com</a></p>
 
 [Markdown]
+漢！`前`漢！
+`後`
+[HTML]
+<p>漢！<code>前</code>漢！ <code>後</code></p>
+
+[Markdown]
+`漢！`漢！
+`後`
+[HTML]
+<p><code>漢！</code>漢！ <code>後</code></p>
+
+[Markdown]
+https://example.com:
+~~字~~
+[HTML]
+<p><a href="https://example.com">https://example.com</a>: <s>字</s></p>
+
+[Markdown]
+文章！です<https://example.com>！
+[漢](url)
+[HTML]
+<p>文章！です<a href="https://example.com">https://example.com</a>！ <a href="url">漢</a></p>
+
+[Markdown]
 <https://example.com/!?>
 A
 

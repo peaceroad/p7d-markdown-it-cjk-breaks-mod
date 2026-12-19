@@ -97,17 +97,18 @@ const mdStrongJaSpaceLate = mdit({ html: true })
     spaceAfterPunctuation: 'half'
   })
   .use(strongJa);
+const collapseTextForTest = (mdInstance) => {
+  mdInstance.core.ruler.push('collapse_inline_text_for_test', (state) => {
+    for (const token of state.tokens) {
+      if (token.type !== 'inline' || !token.children) continue;
+      const text = new state.Token('text', '', 0);
+      text.content = token.children.map(child => child.content).join('');
+      token.children = [text];
+    }
+  });
+};
 const mdCollapsedSingleTextSurrogateSpace = mdit({ html: true })
-  .use((mdInstance) => {
-    mdInstance.core.ruler.push('collapse_inline_text_for_test', (state) => {
-      for (const token of state.tokens) {
-        if (token.type !== 'inline' || !token.children) continue;
-        const text = new state.Token('text', '', 0);
-        text.content = token.content.replace(/\n/g, '');
-        token.children = [text];
-      }
-    });
-  })
+  .use(collapseTextForTest)
   .use(cjkBreaks, {
     either: true,
     spaceAfterPunctuation: 'half',
@@ -126,6 +127,9 @@ const removeSoftbreaksForTest = (mdInstance) => {
   });
 };
 const removedBreaksOptions = { either: true, spaceAfterPunctuation: 'half' };
+const mdCollapsedTextSpace = mdit({ html: true })
+  .use(collapseTextForTest)
+  .use(cjkBreaks, removedBreaksOptions);
 const mdRemovedBreaksSpace = mdit({ html: true })
   .use(removeSoftbreaksForTest)
   .use(cjkBreaks, removedBreaksOptions);
@@ -155,6 +159,7 @@ const testData = {
   spaceInvalidTargets: fixturePath('examples-space-invalid-targets.txt'),
   spaceInvalidPlusAdd: fixturePath('examples-space-invalid-plus-add.txt'),
   spaceDisabledTargets: fixturePath('examples-space-disabled-targets.txt'),
+  spaceCollapsed: fixturePath('examples-space-collapsed-text.txt'),
   spaceRemovedBreaksLinkify: fixturePath('examples-space-removed-breaks-linkify.txt'),
   eitherNormalize: fixturePath('examples-eithere-and-normalizeSoftBreaks.txt'),
   strongJa: fixturePath('examples-strongJa-and-normalizeSoftBreaks.txt'),
@@ -166,16 +171,13 @@ const testData = {
 };
 
 const getTestData = (pat) => {
-  if (!fs.existsSync(pat)) {
-    console.log('No exist: ' + pat);
-    return [];
-  }
-
-  const exampleCont = fs.readFileSync(pat, 'utf-8').trim();
+  const exampleCont = fs.readFileSync(pat, 'utf-8').replace(/\r\n/g, '\n').trim();
   const blocks = exampleCont.split(/\n*\[Markdown\]\n/).slice(1);
+  assert.ok(blocks.length, 'No Markdown cases in ' + pat);
 
   return blocks.map((block) => {
     const parts = block.split(/\n+\[HTML\]\n/);
+    assert.strictEqual(parts.length, 2, 'Expected one HTML block per example in ' + pat);
     const markdown = parts[0] || '';
     let html = parts[1] || '';
     if (html && !/\n$/.test(html)) {
@@ -189,7 +191,6 @@ const runTest = (processor, pat, pass) => {
   console.log('===========================================================');
   console.log(pat);
   const cases = getTestData(pat);
-  if (cases.length === 0) return pass;
 
   cases.forEach((testCase, index) => {
     const rendered = processor.render(testCase.markdown);
@@ -268,6 +269,7 @@ pass = runTest(mdSpaceSurrogatePairs, testData.spaceSurrogatePairs, pass);
 pass = runTest(mdSpaceInvalidTargets, testData.spaceInvalidTargets, pass);
 pass = runTest(mdSpaceInvalidPlusAdd, testData.spaceInvalidPlusAdd, pass);
 pass = runTest(mdSpaceHalfDisabledTargets, testData.spaceDisabledTargets, pass);
+pass = runTest(mdCollapsedTextSpace, testData.spaceCollapsed, pass);
 pass = runTest(mdRemovedBreaksLinkifySpace, testData.spaceRemovedBreaksLinkify, pass);
 pass = runTest(mdEitherNormalize, testData.eitherNormalize, pass);
 pass = runTest(mdStrongJa, testData.strongJa, pass);
@@ -315,15 +317,44 @@ pass = runDirectTest(
   '<p>🈂 A</p>\n',
   pass
 );
-const repeatedInlineCodeSource = Array.from({ length: 40 }, () => '漢！\n`A`').join('');
-const repeatedInlineCodeHtml = '<p>' + Array.from({ length: 40 }, () => '漢！ <code>A</code>').join('') + '</p>\n';
-pass = runDirectTest(
-  'direct-batched-inline-token-spacing',
-  mdRemovedBreaksSpace,
-  repeatedInlineCodeSource,
-  repeatedInlineCodeHtml,
-  pass
-);
+const repeatedInlineCodeSource = '漢！\n`A`'.repeat(40);
+const repeatedInlineCodeHtml = '<p>' + '漢！ <code>A</code>'.repeat(40) + '</p>\n';
+pass = runAssertionTest('batched-inline-token-spacing', () => {
+  for (const count of [1, 31, 32, 33]) {
+    const source = '前文' + '漢！\n`A`'.repeat(count);
+    const expected = '<p>前文' + '漢！ <code>A</code>'.repeat(count) + '</p>\n';
+    assert.strictEqual(mdRemovedBreaksSpace.render(source), expected);
+    assert.strictEqual(mdSpaceHalfEither.render(source), expected);
+  }
+}, pass);
+pass = runAssertionTest('removed-breaks-repeated-raw-misses', () => {
+  let searches = 0;
+  // Instrument only this inline source. Count work independently of clock speed.
+  class TrackedSource extends String {
+    indexOf(needle, start) {
+      if (needle === '漢！' || needle === '&！') searches++;
+      return super.indexOf(needle, start);
+    }
+  }
+  const processor = mdit().use(removeSoftbreaksForTest).use(cjkBreaks, removedBreaksOptions);
+  processor.core.ruler.before('cjk_breaks', 'track_raw_searches', (state) => {
+    const inline = state.tokens.find(token => token.type === 'inline');
+    inline.content = new TrackedSource(inline.content);
+  });
+
+  const count = 80;
+  const repeated = '漢！ \n`A`'.repeat(count);
+  const source = repeated + '漢！\n[末尾](url)';
+  const expected = '<p>' + '漢！<code>A</code>'.repeat(count) + '漢！ <a href="url">末尾</a></p>\n';
+  assert.strictEqual(processor.render(source), expected);
+  assert.ok(searches <= count * 3, 'Repeated scans of the remaining source, count ' + searches);
+
+  searches = 0;
+  const entities = '&amp;！\n`B`'.repeat(count);
+  assert.strictEqual(processor.render(entities), '<p>' + '&amp;！<code>B</code>'.repeat(count) + '</p>\n');
+  assert.ok(searches <= 1, 'Repeated lookups for an absent fragment, count ' + searches);
+  assert.strictEqual(processor.render('漢！\n`A`'), '<p>漢！ <code>A</code></p>\n');
+}, pass);
 pass = runAssertionTest('dense-spacing-preserves-children-array-identity', () => {
   let originalChildren;
   let transformedChildren;
@@ -432,6 +463,7 @@ pass = runAssertionTest('punctuation-option-resolution-matrix', () => {
   assert.strictEqual(renderWith({ spaceAfterPunctuation: false }), withoutSpace);
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 1 }), withoutSpace);
   assert.strictEqual(renderWith({ spaceAfterPunctuation: '--' }), '<p>漢！--A</p>\n');
+  assert.strictEqual(renderWith({ spaceAfterPunctuation: 'A' }), '<p>漢！AA</p>\n');
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 'half' }), '<p>漢！ A</p>\n');
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 'full' }), '<p>漢！　A</p>\n');
   assert.strictEqual(renderWith({ spaceAfterPunctuation: 'half', spaceAfterPunctuationTargets: '！' }), '<p>漢！ A</p>\n');
@@ -478,6 +510,21 @@ pass = runAssertionTest('boundary-classification-matrix', () => {
   assert.strictEqual(eitherProcessor.render('가\nA'), '<p>가\nA</p>\n');
   assert.strictEqual(eitherProcessor.render('😀\nA'), '<p>😀\nA</p>\n');
 }, pass);
+pass = runAssertionTest('adjacent-breaks-and-empty-text', () => {
+  const src = '漢\n\n字';
+  assert.strictEqual(md.renderInline(src), '漢\n字');
+  assert.strictEqual(mdEitherNormalize.renderInline(src), '漢字');
+  assert.strictEqual(mdEitherNormalize.renderInline('漢\n' + '\n'.repeat(2000) + '字'), '漢字');
+  assert.strictEqual(md.renderInline('漢\n\n'), '漢\n\n');
+}, pass);
+pass = runAssertionTest('reference-label-parity', () => {
+  for (const space of ['　', '\u00a0']) {
+    for (const label of ['図 A', '図' + space + 'A']) {
+      const suffix = '[章][' + label + ']\n\n[図' + space + 'A]: /a';
+      assert.strictEqual(mdSpaceHalfEither.render('漢！\n' + suffix), mdPlain.render('漢！ ' + suffix));
+    }
+  }
+}, pass);
 pass = runAssertionTest('markdown-it-15-public-api-and-reference-metadata', () => {
   const mdInstance = mdit({ html: true });
   assert.strictEqual(typeof mdit.Token, 'function');
@@ -512,6 +559,7 @@ pass = runAssertionTest('normalize-softbreak-token-metadata', () => {
         text.map = [4, 6];
         text.block = true;
         text.hidden = true;
+        text.markup = 'source-markup';
         text.info = 'source-info';
         inline.children = [text];
       });
@@ -523,6 +571,7 @@ pass = runAssertionTest('normalize-softbreak-token-metadata', () => {
   assert.deepStrictEqual(inline.children.map((token) => token.tag), ['source-tag', '', 'source-tag']);
   assert.deepStrictEqual(inline.children.map((token) => token.nesting), [0, 0, 0]);
   assert.deepStrictEqual(inline.children.map((token) => token.content), ['A', '', 'B']);
+  assert.deepStrictEqual(inline.children.map((token) => token.markup), ['source-markup', '', 'source-markup']);
   assert.deepStrictEqual(inline.children.map((token) => token.info), ['source-info', '', 'source-info']);
   for (const token of inline.children) {
     assert.strictEqual(token.level, 3);
@@ -536,8 +585,6 @@ pass = runAssertionTest('normalize-softbreak-token-metadata', () => {
   assert.notStrictEqual(inline.children[0].meta, inline.children[1].meta);
   assert.notStrictEqual(inline.children[0].attrs, inline.children[1].attrs);
   assert.notStrictEqual(inline.children[0].map, inline.children[1].map);
-  assert.strictEqual(inline.children[1].markup, '');
-  assert.strictEqual(inline.children[1].info, '');
 }, pass);
 
 if (pass) {

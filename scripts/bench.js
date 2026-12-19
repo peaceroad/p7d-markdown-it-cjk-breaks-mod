@@ -30,13 +30,13 @@ function collect_fixture_paths(rootDir) {
 }
 
 function get_fixture_markdown(filePath) {
-  var content = fs.readFileSync(filePath, 'utf8').trim();
+  var content = fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n').trim();
   if (!content) return [];
   return content
     .split(/\n*\[Markdown\]\n/)
     .slice(1)
     .map(function (block) {
-      return (block.split(/\n+\[HTML\]\n/)[0] || '').replace(/\r\n/g, '\n');
+      return block.split(/\n+\[HTML\]\n/)[0] || '';
     })
     .filter(Boolean);
 }
@@ -78,7 +78,9 @@ function build_corpus() {
   return {
     newline: newlineDocs,
     noNewline: expandedNoNewlineDocs,
-    denseNewline: [ denseNewlineLines.join('\n') ]
+    denseNewline: [ denseNewlineLines.join('\n') ],
+    // Punctuation before code on the same line must not trigger a scan of all later lines.
+    sameLineCode: [ '漢！`A`B\n'.repeat(1000) ]
   };
 }
 
@@ -156,9 +158,7 @@ function main() {
   var processors = create_processors();
 
   console.log('Benchmark corpus');
-  console.log('newline docs   :', corpus.newline.length);
-  console.log('no-newline docs:', corpus.noNewline.length);
-  console.log('dense docs     :', corpus.denseNewline.length);
+  for (const name of Object.keys(corpus)) console.log(name, 'docs:', corpus[name].length);
   console.log('warmup         :', warmup);
   console.log('iterations     :', iterations);
 

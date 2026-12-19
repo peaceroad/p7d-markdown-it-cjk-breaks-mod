@@ -1,0 +1,27 @@
+[Markdown]
+漢！
+abc
+字？
+𠀋
+[HTML]
+<p>漢！ abc字？ 𠀋</p>
+
+[Markdown]
+&amp;！
+abcdef
+[HTML]
+<p>&amp;！abcdef</p>
+
+[Markdown]
+漢！
+　字
+[HTML]
+<p>漢！　字</p>
+
+[Markdown]
+Hello!?
+世界
+Hello!
+世界
+[HTML]
+<p>Hello!? 世界Hello!世界</p>
