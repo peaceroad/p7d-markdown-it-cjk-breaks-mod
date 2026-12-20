@@ -106,8 +106,9 @@ md.render('**漢**\nb');
 - Emphasis/strike delimiter parsing is left to upstream markdown-it, including its code-point-aware astral-character flanking checks. This plugin runs later as a core token transform and keeps parity with plain markdown-it whenever no CJK break is removed.
 - Adjacent inline characters are read as Unicode code points, not as isolated UTF-16 code units. Astral Han characters such as `𠀋` are treated through their East Asian Width class and therefore participate in CJK break suppression. Emoji/symbols are not treated as Japanese/CJK context unconditionally; only the existing `F`/`W`/`H` width-class rule can make them participate.
 - Punctuation targets control spacing after break removal. They do not change which breaks are removed. For example, `Hello??\nWorld` retains the newline even with `either: true` and `??` as a target.
-- Inline code and images between punctuation and a break end the punctuation match. Repeating the same text and markup elsewhere in the paragraph does not make a same-line boundary eligible for spacing.
-- If an earlier rule removed a break, the plugin checks the original Markdown before adding missing spacing. An active `softbreak` or `hardbreak` blocks this check. For text merged into one token, the content must match the original source with only the newlines removed.
+- Inline code, images and standalone tokens from other plugins end a punctuation match. With `either: true` and `spaceAfterPunctuation: 'half'`, `注意！\n$x$` gets a space before the formula, while `注意！$x$\n次` gets no space after it. The math plugin is optional. Without one, markdown-it treats `$x$` as ordinary text.
+- With `html: true`, spacing can cross wrapping tags and comments. For example, `<em>注意！</em>\n次` becomes `<em>注意！</em> 次` with the options above. An inline `<img>` behaves like a Markdown image. An explicit `<br>` blocks punctuation spacing on either side. With `html: false`, these tags remain ordinary escaped text.
+- If an earlier rule removed a break, the plugin checks the original Markdown before adding missing spacing. An active `softbreak` or `hardbreak` blocks this check. If the source range of a plugin token cannot be verified, recovery stops at that token. For text merged into one token, the content must match the original source with only the newlines removed.
 
 ## Compatibility
 

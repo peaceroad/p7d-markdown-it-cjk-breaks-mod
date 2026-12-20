@@ -1,0 +1,121 @@
+[Markdown]
+注意！
+$x$
+[HTML]
+<p>注意！ <var>x</var></p>
+
+[Markdown]
+注意！
+$x$です。
+[HTML]
+<p>注意！ <var>x</var>です。</p>
+
+[Markdown]
+注意！$x$
+次
+[HTML]
+<p>注意！<var>x</var>次</p>
+
+[Markdown]
+注意！
+$x+
+y$
+[HTML]
+<p>注意！ <var>x+ y</var></p>
+
+[Markdown]
+注意！$x$注意！
+$x$
+[HTML]
+<p>注意！<var>x</var>注意！ <var>x</var></p>
+
+[Markdown]
+注意！
+$x$注意！$x$
+[HTML]
+<p>注意！ <var>x</var>注意！<var>x</var></p>
+
+[Markdown]
+$注意！
+上$注意！`上`
+[HTML]
+<p><var>注意！ 上</var>注意！<code>上</code></p>
+
+[Markdown]
+$注意！
+![図](x)$注意！![図](x)漢！
+$y$
+[HTML]
+<p><var>注意！ ![図](x)</var>注意！<img src="x" alt="図">漢！ <var>y</var></p>
+
+[Markdown]
+<em>注意！</em>
+$x$
+[HTML]
+<p><em>注意！</em> <var>x</var></p>
+
+[Markdown]
+注意！<span>$x$</span>
+次
+[HTML]
+<p>注意！<span><var>x</var></span>次</p>
+
+[Markdown]
+注意！<img src="x">
+次
+[HTML]
+<p>注意！<img src="x">次</p>
+
+[Markdown]
+注意！
+<IMG src="x" />
+[HTML]
+<p>注意！ <IMG src="x" /></p>
+
+[Markdown]
+注意！<br>
+次
+[HTML]
+<p>注意！<br>次</p>
+
+[Markdown]
+注意！
+<BR class="n" />次
+[HTML]
+<p>注意！<BR class="n" />次</p>
+
+[Markdown]
+注意！
+<span><br/>次</span>
+[HTML]
+<p>注意！<span><br/>次</span></p>
+
+[Markdown]
+注意！
+<br-test>次</br-test>
+[HTML]
+<p>注意！ <br-test>次</br-test></p>
+
+[Markdown]
+<em><b>注意！</b></em>
+`code`
+[HTML]
+<p><em><b>注意！</b></em> <code>code</code></p>
+
+[Markdown]
+注意！<!--注-->
+次
+[HTML]
+<p>注意！<!--注--> 次</p>
+
+[Markdown]
+注意！
+<ruby>漢字<rt>かんじ</rt></ruby>
+[HTML]
+<p>注意！ <ruby>漢字<rt>かんじ</rt></ruby></p>
+
+[Markdown]
+注意！<span></span>
+$x$
+[HTML]
+<p>注意！<span></span> <var>x</var></p>

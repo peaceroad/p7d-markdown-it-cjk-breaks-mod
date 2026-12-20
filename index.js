@@ -12,6 +12,7 @@ const INSTALL_FLAG = Symbol.for('@peaceroad/markdown-it-cjk-breaks-mod/installed
 // require('unicode-10.0.0/Script/Hangul/regex')
 const HANGUL_RE = /[\u1100-\u11FF\u302E\u302F\u3131-\u318E\u3200-\u321E\u3260-\u327E\uA960-\uA97C\uAC00-\uD7A3\uD7B0-\uD7C6\uD7CB-\uD7FB\uFFA0-\uFFBE\uFFC2-\uFFC7\uFFCA-\uFFCF\uFFD2-\uFFD7\uFFDA-\uFFDC]/;
 /* eslint-enable max-len */
+const HTML_BOUNDARY_RE = /^<(?:(br|hr)|img|input|embed|audio|video|canvas|iframe|object|svg|math)(?=[\s/>])/i;
 const WHITESPACE_RE = /\s/;
 const IGNORED_TAIL_RE = /[\s*_~`]/;
 
@@ -108,7 +109,45 @@ function allows_spacing(ch, width) {
 }
 
 
-function process_inlines(tokens, ctx, source, newlinePos, classify_width) {
+function is_softbreak(token) {
+  return token.type === 'softbreak' || (token.type === 'text' && token.content === '\n');
+}
+
+
+// Spacing follows visible inline elements. Width checks still use text.
+// HTML wrappers, comments and closing delimiters carry no text themselves.
+function inline_role(token) {
+  if (is_softbreak(token) || token.type === 'hardbreak') return 'break';
+  if (token.type === 'text') return token.content ? 'text' : 'markup';
+  if (token.hidden || token.nesting === -1) return 'markup';
+  if (token.nesting === 1) return 'open';
+  if (token.type === 'html_inline') {
+    if (token.content[1] === '/') return 'markup';
+    var match = HTML_BOUNDARY_RE.exec(token.content);
+    if (!match) return 'markup';
+    return match[1] ? 'break' : 'atom';
+  }
+  // Code, images and plugin-defined leaves own their contents.
+  return 'atom';
+}
+
+
+// The first visible item must follow the removed break. An intervening
+// object ends the match even if the width lookahead reached a later word.
+function has_spacing_content(tokens, idx, breakIdx = -1, nextText = tokens.length) {
+  for (; idx < nextText; idx++) {
+    if (idx === breakIdx) continue;
+    var role = inline_role(tokens[idx]);
+    if (role === 'atom' || role === 'text') return idx > breakIdx;
+    // Consecutive soft breaks share a text lookahead in the live pass.
+    if (role === 'break') return breakIdx !== -1 && is_softbreak(tokens[idx]);
+  }
+  // The width lookahead already verified this text.
+  return nextText < tokens.length;
+}
+
+
+function process_inlines(tokens, ctx, source, newlinePos, classify_width, env) {
   var either = ctx.either;
   var normalize = ctx.normalizeSoftBreaks;
   var config = ctx.punctuationConfig;
@@ -120,7 +159,9 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width) {
     return;
   }
 
-  if (!config) newlinePos = -1;
+  var limit = config ? spacing_limit(tokens, config) : 0;
+  if (limit < 0) return;
+  if (!limit) newlinePos = -1;
   var lastText = '';
   var punctuationIdx = -1;
   var sawEmpty = false;
@@ -128,10 +169,12 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width) {
   var next, nextWidth;
   var lastEmptyAhead = -1;
   var insertions = null;
+  var replacements = null;
+  var link;
 
   for (var i = 0; i < tokens.length; i++) {
     var token = tokens[i];
-    var isBreak = token.type === 'softbreak' || (token.type === 'text' && token.content === '\n');
+    var isBreak = is_softbreak(token);
     if (isBreak) {
       // Consecutive breaks share the same following text. Scan each gap once.
       if (nextIdx <= i) {
@@ -160,13 +203,20 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width) {
       if (remove) {
         token.type = 'text';
         token.content = '';
-        if (config && punctuationIdx !== -1 && matches_punctuation_sequence(lastText, config, last)) {
+        if (limit && punctuationIdx !== -1 && matches_punctuation_sequence(lastText, config, last)) {
           if (allows_spacing(next, nextWidth)) {
-            token.content = ctx.punctuationSpace;
+            if ((punctuationIdx === i - 1 && nextIdx === i + 1) ||
+                has_spacing_content(tokens, punctuationIdx + 1, i, nextIdx)) {
+              token.content = ctx.punctuationSpace;
+            }
           } else if (newlinePos !== -1) {
             // Match this exact break. A later line can have the same punctuation and markup.
-            var info = find_spacing_boundary(tokens, punctuationIdx);
-            if (info && info.index > i && matches_raw_newline_boundary(source, newlinePos, info)) {
+            var info = find_spacing_boundary(tokens, punctuationIdx, null, i);
+            if (info && !info.after) {
+              // Only a live break can locate an unmarked leaf.
+              token.content = ctx.punctuationSpace;
+            } else if (info && source.endsWith(info.before, newlinePos) &&
+                       matches_after_fragment(source, newlinePos + 1, info)) {
               if (!insertions) insertions = [];
               insertions.push(info.index);
             }
@@ -175,25 +225,62 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width) {
       }
     }
 
-    if (newlinePos !== -1 && (isBreak || token.type === 'hardbreak')) {
-      newlinePos = source.indexOf('\n', newlinePos + 1);
+    if (newlinePos !== -1) {
+      if (isBreak || token.type === 'hardbreak') {
+        newlinePos = source.indexOf('\n', newlinePos + 1);
+      } else if (token.type === 'link_open') {
+        link = token;
+      } else if (token.type === 'link_close') {
+        if (link) newlinePos = skip_title_newlines(source, newlinePos, link);
+        link = null;
+      } else if (token.type === 'image' || token.type === 'html_inline') {
+        newlinePos = skip_embedded_newlines(source, newlinePos, token.content);
+        if (token.type === 'image' && newlinePos !== -1) {
+          newlinePos = skip_title_newlines(source, newlinePos, token);
+        }
+      }
     }
     if (token.type === 'text' && token.content) {
+      // A literal replacement can look exactly like the next source fragment.
+      if (isBreak && newlinePos !== -1 && ctx.trackReplacements) {
+        if (!replacements) replacements = new Uint8Array(tokens.length);
+        replacements[i] = 1;
+      }
       lastText = token.content;
       punctuationIdx = i;
       sawEmpty = false;
     } else {
       if (token.type === 'text') sawEmpty = true;
-      if (isBreak || token.type === 'hardbreak' || token.type === 'code_inline' || token.type === 'image') {
-        punctuationIdx = -1;
-      }
+      if (isBreak) punctuationIdx = -1;
     }
   }
 
-  // Unaccounted newlines mean an earlier rule removed breaks or a code
-  // span contains a newline. Recheck against the original source in order.
-  if (newlinePos !== -1) insertions = find_missing_spaces(tokens, source, config);
+  // A rule removed breaks or an inline element absorbed newlines.
+  // Recheck tentative insertions against the original source in order.
+  if (newlinePos !== -1) insertions = find_missing_spaces(tokens, source, ctx, replacements, limit, env);
   if (insertions) apply_space_insertions(tokens, insertions, ctx.punctuationSpace);
+}
+
+
+// A reference title belongs to its definition, outside this inline source.
+function is_inline_link(token) {
+  return !token.markup && !(token.meta && token.meta.label);
+}
+
+
+function skip_title_newlines(source, pos, token) {
+  var title = is_inline_link(token) && token.attrGet && token.attrGet('title');
+  return title ? skip_embedded_newlines(source, pos, title, true) : pos;
+}
+
+
+// Advance only over embedded LFs that still match the inline source.
+function skip_embedded_newlines(source, newlinePos, content, title) {
+  var first = content.indexOf('\n');
+  if (first === -1 || first > newlinePos) return newlinePos;
+  var start = newlinePos - first;
+  if (title && !/["'(]/.test(source[start - 1])) return newlinePos;
+  return source.startsWith(content, start) ? source.indexOf('\n', start + content.length) : newlinePos;
 }
 
 
@@ -286,32 +373,124 @@ function clone_token_meta(meta) {
 }
 
 
-function find_missing_spaces(tokens, source, config) {
+// Only needed when some source newlines are unaccounted for. Ask the
+// installed inline rules to skip a marked leaf in silent mode. A delimiter
+// alone cannot tell us which occurrences are literal or how the span ends.
+function skip_inline_atom(state, cursor, marker, lastNewline) {
+  for (var pos = state.src.indexOf(marker, cursor);
+       pos !== -1 && pos < lastNewline;
+       pos = state.src.indexOf(marker, pos + 1)) {
+    if (is_escaped(state.src, pos)) continue;
+    state.pos = pos;
+    state.md.inline.skipToken(state);
+    if (state.pos > pos + marker.length) return state.pos;
+  }
+  return -1;
+}
+
+
+function is_escaped(source, pos) {
+  var slash = pos;
+  while (source.charCodeAt(slash - 1) === 0x5C) slash--;
+  return (pos - slash) % 2 !== 0;
+}
+
+
+// Match whole delimiter runs. An escaped first backtick is literal text,
+// while backslashes inside a code span cannot escape the closing marker.
+function skip_code_span(source, cursor, marker) {
+  var opened = false;
+  var end = cursor;
+  for (;;) {
+    var pos = source.indexOf(marker, end);
+    if (pos === -1) return cursor;
+    end = pos + marker.length;
+    while (source.charCodeAt(end) === 0x60) end++;
+    if (!opened && is_escaped(source, pos)) pos++;
+    if (end - pos !== marker.length) continue;
+    if (opened) return end;
+    opened = true;
+  }
+}
+
+
+function skip_link_space(source, pos) {
+  while (source[pos] === ' ' || source[pos] === '\t' || source[pos] === '\n') pos++;
+  return pos;
+}
+
+
+// Use the host's raw offsets. The href and title attributes may already
+// contain decoded character references or normalized URLs.
+function skip_link_tail(source, pos, helpers) {
+  if (source[pos] !== '(' || !helpers) return pos;
+  var dest = helpers.parseLinkDestination(source, skip_link_space(source, pos + 1), source.length);
+  if (!dest.ok) return pos;
+  var end = skip_link_space(source, dest.pos);
+  if (end !== dest.pos && source[end] !== ')') {
+    var title = helpers.parseLinkTitle(source, end, source.length);
+    if (!title.ok) return pos;
+    end = skip_link_space(source, title.pos);
+  }
+  return source[end] === ')' ? end + 1 : pos;
+}
+
+
+// Exclusive upper bound for possible left fragments. Stop at the last
+// break or target. With neither, even the main pass can be skipped unless
+// the final token itself is a soft break.
+function spacing_limit(tokens, config) {
+  for (var i = tokens.length - 2; i >= 0; i--) {
+    var token = tokens[i];
+    if (is_softbreak(token) || token.type === 'hardbreak') return i;
+    if (token.type === 'text' && token.content && matches_punctuation_sequence(token.content, config)) return i + 1;
+  }
+  return is_softbreak(tokens[tokens.length - 1]) ? 0 : -1;
+}
+
+
+function find_missing_spaces(tokens, source, ctx, replacements, limit, env) {
+  var config = ctx.punctuationConfig;
   var cursor = 0;
+  var lastNewline = source.lastIndexOf('\n');
   var insertions = null;
-  var misses;
-  for (var idx = 0; idx < tokens.length; idx++) {
+  var misses, inlineLink, inlineState, resume;
+  for (var idx = 0; idx < limit && cursor < lastNewline; idx++) {
     var current = tokens[idx];
-    if (current.type === 'code_inline' && current.markup) {
-      // The code may contain the same punctuation as the following text.
-      var open = source.indexOf(current.markup, cursor);
-      if (open !== -1) {
-        var close = source.indexOf(current.markup, open + current.markup.length);
-        if (close !== -1) cursor = close + current.markup.length;
+    if (current.type !== 'text') {
+      if (current.type === 'code_inline' && current.markup) {
+        cursor = skip_code_span(source, cursor, current.markup);
+      } else if (current.type === 'image' || current.type === 'html_inline') {
+        var raw = current.type === 'image' ? '![' + current.content + ']' : current.content;
+        var start = source.indexOf(raw, cursor);
+        if (start === -1) continue;
+        cursor = start + raw.length;
+        if (current.type === 'image' && is_inline_link(current)) cursor = skip_link_tail(source, cursor, ctx.md.helpers);
+      } else if (current.type === 'link_open') {
+        inlineLink = is_inline_link(current);
+      } else if (current.type === 'link_close' && inlineLink) {
+        var labelEnd = source.indexOf('](', cursor);
+        if (labelEnd !== -1) cursor = skip_link_tail(source, labelEnd + 1, ctx.md.helpers);
+        inlineLink = false;
+      } else if (inline_role(current) === 'atom') {
+        if (!current.markup) break;
+        if (!inlineState) inlineState = new ctx.md.inline.State(source, ctx.md, env, []);
+        cursor = skip_inline_atom(inlineState, cursor, current.markup, lastNewline);
+        if (cursor === -1) break;
       }
       continue;
     }
-    if (current.type !== 'text' || !current.content) continue;
+    if (!current.content || (replacements && replacements[idx])) continue;
     if (!matches_punctuation_sequence(current.content, config)) continue;
 
-    var info = find_spacing_boundary(tokens, idx);
+    var info = find_spacing_boundary(tokens, idx, replacements);
     var before = info ? info.before : current.content;
 
     // The cursor only advances. A failed search is still a miss for every
     // shorter suffix. Null means the left fragment itself was absent.
     var failed = misses && misses.get(before);
     if (failed === null) continue;
-    var pos = source.indexOf(before, cursor);
+    var pos = source.startsWith(before, cursor) ? cursor : source.indexOf(before, cursor);
     if (pos === -1) {
       if (!misses) misses = new Map();
       misses.set(before, null);
@@ -319,6 +498,19 @@ function find_missing_spaces(tokens, source, config) {
     }
     cursor = pos + before.length;
     if (!info) continue;
+    if (info.firstTag !== -1) {
+      if (!resume) resume = {};
+      resume.cursor = cursor;
+      resume.idx = idx;
+      var wrapped = match_wrapped_boundary(tokens, source, info, resume);
+      cursor = resume.cursor;
+      idx = resume.idx;
+      if (wrapped !== -1) {
+        if (!insertions) insertions = [];
+        insertions.push(wrapped);
+      }
+      continue;
+    }
     idx = info.index - 1;
     if (failed && failed.has(info.after) && (!info.alt || failed.has(info.alt))) continue;
 
@@ -326,16 +518,15 @@ function find_missing_spaces(tokens, source, config) {
     // in a URL). Consume the first matching pair, including same-line pairs.
     for (; pos !== -1; pos = source.indexOf(before, pos + 1)) {
       var end = pos + before.length;
-      if (source.charCodeAt(end) === 0x0A && matches_after_fragment(source, end + 1, info)) {
+      var newline = source.charCodeAt(end) === 0x0A;
+      var after = newline ? end + 1 : end;
+      if (!matches_after_fragment(source, after, info)) continue;
+      if (newline) {
         if (!insertions) insertions = [];
         insertions.push(info.index);
-        cursor = end + 1;
-        break;
       }
-      if (matches_after_fragment(source, end, info)) {
-        cursor = end;
-        break;
-      }
+      cursor = after;
+      break;
     }
     if (pos === -1) {
       if (!misses) misses = new Map();
@@ -351,38 +542,67 @@ function find_missing_spaces(tokens, source, config) {
 }
 
 
-function find_spacing_boundary(tokens, startIdx) {
+function markup_fragment(token) {
+  if (token.type === 'html_inline') return token.content;
+  if (token.type === 'link_close') return token.markup === 'autolink' ? '>' : '';
+  return token.markup;
+}
+
+
+function find_spacing_boundary(tokens, startIdx, replacements, breakIdx = -1) {
   var before = tokens[startIdx].content;
+  var firstTag = -1;
   for (var idx = startIdx + 1; idx < tokens.length; idx++) {
     var token = tokens[idx];
-    if (token.type === 'softbreak' || token.type === 'hardbreak' ||
-      (token.type === 'text' && token.content === '\n')) return null;
+    if (token.type === 'text' && !token.content) continue;
+    if (replacements && replacements[idx]) return null;
+    var role = inline_role(token);
+    if (role === 'break') return null;
 
+    if (role === 'markup') {
+      // An ordinary link's omitted destination cannot prove a newline.
+      if (token.type === 'link_close' && !token.markup) return null;
+      if (token.type === 'html_inline' && idx > breakIdx && firstTag === -1) firstTag = idx;
+      if (firstTag === -1) before += markup_fragment(token);
+      continue;
+    }
+    if (idx < breakIdx || (role === 'open' && !has_spacing_content(tokens, idx + 1))) return null;
+    if (firstTag !== -1 && breakIdx !== -1) {
+      return { index: firstTag, before: before, after: tokens[firstTag].content };
+    }
     if (token.type === 'link_open' && token.markup === 'linkify') {
       // "linkify" is metadata. The raw source starts with the visible URL.
       token = tokens[idx + 1];
       if (!token || token.type !== 'text' || !token.content) return null;
     }
-    if (token.type === 'text' && token.content && WHITESPACE_RE.test(token.content[0])) return null;
+    if (token.type === 'text' && WHITESPACE_RE.test(token.content[0])) return null;
     var after = derive_after_fragment(token);
-    if (after) {
-      var alt = token.type === 'code_inline' && token.markup ? token.content : '';
-      return { index: idx, before: before, after: after, alt: alt };
-    }
-
-    if (token.type === 'link_close' && token.markup === 'autolink') {
-      before += '>';
-    } else if (token.markup && token.markup !== 'linkify') {
-      before += token.markup;
-    }
+    if (!after && (role !== 'atom' || breakIdx === -1)) return null;
+    var alt = token.type === 'code_inline' && token.markup ? token.content : '';
+    return { index: idx, before: before, after: after, alt: alt, firstTag: firstTag };
   }
   return null;
 }
 
 
-function matches_raw_newline_boundary(source, newlinePos, info) {
-  return source.endsWith(info.before, newlinePos) &&
-    matches_after_fragment(source, newlinePos + 1, info);
+// Advance past verified tags on either side of a missing break. Keep
+// Markdown closing delimiters in the match without treating them as tags.
+function match_wrapped_boundary(tokens, source, info, resume) {
+  var pos = resume.cursor;
+  for (var i = info.firstTag; i < info.index; i++) {
+    var raw = markup_fragment(tokens[i]);
+    if (!raw) continue;
+    var newline = source.charCodeAt(pos) === 0x0A;
+    if (newline) pos++;
+    if (!source.startsWith(raw, pos)) return -1;
+    pos += raw.length;
+    if (tokens[i].type === 'html_inline') {
+      resume.cursor = pos;
+      resume.idx = i;
+    }
+    if (newline) return i;
+  }
+  return source.charCodeAt(pos) === 0x0A && matches_after_fragment(source, pos + 1, info) ? info.index : -1;
 }
 
 
@@ -393,10 +613,9 @@ function matches_after_fragment(source, pos, info) {
 
 function derive_after_fragment(token) {
   if (token.type === 'text' || token.type === 'html_inline' || token.type === 'inline') return token.content;
-  if (token.type === 'code_inline') return token.markup || token.content;
   if (token.type === 'image') return '![';
   if (token.type === 'link_open') return token.markup === 'autolink' ? '<' : token.markup || '[';
-  return token.nesting === 1 ? token.markup : '';
+  return token.markup;
 }
 
 
@@ -494,8 +713,13 @@ export default function cjk_breaks_plugin(md, opts) {
   var punctuationSpace = resolve_punctuation_space_option(options.spaceAfterPunctuation);
   var punctuationConfig = punctuationSpace ? resolve_punctuation_targets(options) : null;
   var ctx = {
+    md: md,
     either: !!options.either,
     normalizeSoftBreaks: !!options.normalizeSoftBreaks,
+    // Leading whitespace already stops a search unless the replacement
+    // itself can act as a punctuation target on the left.
+    trackReplacements: punctuationConfig && (!WHITESPACE_RE.test(punctuationSpace[0]) ||
+      matches_punctuation_sequence(punctuationSpace, punctuationConfig)),
     punctuationSpace: punctuationSpace,
     punctuationConfig: punctuationConfig
   };
@@ -527,7 +751,7 @@ export default function cjk_breaks_plugin(md, opts) {
       var source = inlineToken.content;
       if (!source) continue;
       var newlinePos = source.indexOf('\n');
-      if (newlinePos !== -1) process_inlines(inlineToken.children, ctx, source, newlinePos, classify_width);
+      if (newlinePos !== -1) process_inlines(inlineToken.children, ctx, source, newlinePos, classify_width, state.env);
     }
   }
 

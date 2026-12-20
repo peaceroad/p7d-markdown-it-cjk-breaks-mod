@@ -134,3 +134,130 @@ Hello:
 後`
 [HTML]
 <p><code>漢！</code>漢！ <code>前 後</code></p>
+
+[Markdown]
+[注意！](x)注意！
+注意！`上
+下`
+[HTML]
+<p><a href="x">注意！</a>注意！ 注意！<code>上 下</code></p>
+
+[Markdown]
+[注意！](x)注意！
+注意！<span
+class="a">字</span>
+[HTML]
+<p><a href="x">注意！</a>注意！ 注意！<span
+class="a">字</span></p>
+
+[Markdown]
+`上
+下`注意！
+`後`
+[HTML]
+<p><code>上 下</code>注意！ <code>後</code></p>
+
+[Markdown]
+![注意！
+上](img)注意！`上`
+[HTML]
+<p><img src="img" alt="注意！
+上">注意！<code>上</code></p>
+
+[Markdown]
+![注意！
+`上`](img)注意！`別`
+[HTML]
+<p><img src="img" alt="注意！
+上">注意！<code>別</code></p>
+
+[Markdown]
+![注意！
+![図](x)](img)注意！![図](x)
+[HTML]
+<p><img src="img" alt="注意！
+図">注意！<img src="x" alt="図"></p>
+
+[Markdown]
+![注意！`前`](img)注意！
+`上
+下`
+[HTML]
+<p><img src="img" alt="注意！前">注意！ <code>上 下</code></p>
+
+[Markdown]
+``a```注意！
+`上``注意！`別`
+[HTML]
+<p><code>a```注意！ `上</code>注意！<code>別</code></p>
+
+[Markdown]
+``a```注意！
+![図](x)``注意！![図](x)
+[HTML]
+<p><code>a```注意！ ![図](x)</code>注意！<img src="x" alt="図"></p>
+
+[Markdown]
+`` 上```下 ``注意！
+`上
+下`
+[HTML]
+<p><code>上```下</code>注意！ <code>上 下</code></p>
+
+[Markdown]
+<span title="注意！
+上"></span>注意！`上`
+[HTML]
+<p><span title="注意！
+上"></span>注意！<code>上</code></p>
+
+[Markdown]
+[文](x "注意！
+上")注意！`上`
+[HTML]
+<p><a href="x" title="注意！
+上">文</a>注意！<code>上</code></p>
+
+[Markdown]
+![図](x "注意！
+![図](x)")注意！![図](x)
+[HTML]
+<p><img src="x" alt="図" title="注意！
+![図](x)">注意！<img src="x" alt="図"></p>
+
+[Markdown]
+\`１２３４５`注意！
+上`注意！`上`
+[HTML]
+<p>`１２３４５<code>注意！ 上</code>注意！<code>上</code></p>
+
+[Markdown]
+[文 [補足]](x "a&amp;b注意！
+上")注意！`上`
+[HTML]
+<p><a href="x" title="a&amp;b注意！
+上">文 [補足]</a>注意！<code>上</code></p>
+
+[Markdown]
+![図](x "a&amp;b注意！
+上")注意！`上`
+[HTML]
+<p><img src="x" alt="図" title="a&amp;b注意！
+上">注意！<code>上</code></p>
+
+[Markdown]
+![図](url "上
+下")注意！
+`後`
+[HTML]
+<p><img src="url" alt="図" title="上
+下">注意！ <code>後</code></p>
+
+[Markdown]
+![注意！
+上][id]注意！`上`
+
+[id]: /a
+[HTML]
+<p><img src="/a" alt="注意！
+上">注意！<code>上</code></p>

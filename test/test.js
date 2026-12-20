@@ -20,6 +20,7 @@ const mdEitherNormalizeSpace = mdit({ html: true }).use(cjkBreaks, {
 const mdSpaceHalf = mdit({ html: true }).use(cjkBreaks, { spaceAfterPunctuation: 'half' });
 const mdSpaceFull = mdit({ html: true }).use(cjkBreaks, { spaceAfterPunctuation: 'full' });
 const mdSpaceHalfEither = mdit({ html: true }).use(cjkBreaks, { either: true, spaceAfterPunctuation: 'half' });
+const mdSpaceLiteral = mdit().use(cjkBreaks, { either: true, spaceAfterPunctuation: 'A' });
 const mdLinkifySpaceHalfEither = mdit({ html: true, linkify: true }).use(cjkBreaks, {
   either: true,
   spaceAfterPunctuation: 'half'
@@ -137,6 +138,25 @@ const mdRemovedBreaksLinkifySpace = mdit({ html: true, linkify: true })
   .use(removeSoftbreaksForTest)
   .use(cjkBreaks, removedBreaksOptions);
 
+// Convert the source before the core pass. Only the inline rule knows the
+// original extent, including any newlines inside the delimiters.
+const sampleInline = (mdInstance, marker = '$', keepMarker = true) => {
+  mdInstance.inline.ruler.before('text', 'sample', (state, silent) => {
+    if (state.src[state.pos] !== marker) return false;
+    const end = state.src.indexOf(marker, state.pos + 1);
+    if (end <= state.pos + 1 || end >= state.posMax) return false;
+    if (!silent) {
+      const token = state.push('sample', 'var', 0);
+      if (keepMarker) token.markup = marker;
+      const value = state.src.slice(state.pos + 1, end).replaceAll('\n', ' ');
+      token.content = '<var>' + mdInstance.utils.escapeHtml(value) + '</var>';
+    }
+    state.pos = end + 1;
+    return true;
+  });
+  mdInstance.renderer.rules.sample = (tokens, idx) => tokens[idx].content;
+};
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixturePath = (...parts) => path.join(__dirname, ...parts);
 
@@ -148,6 +168,8 @@ const testData = {
   spaceHalf: fixturePath('examples-space-half.txt'),
   spaceFull: fixturePath('examples-space-full.txt'),
   spaceHalfEither: fixturePath('examples-space-half-either.txt'),
+  spaceInline: fixturePath('examples-space-inline-elements.txt'),
+  spaceLiteral: fixturePath('examples-space-literal.txt'),
   spaceCustom: fixturePath('examples-space-custom.txt'),
   spaceCustomLengths: fixturePath('examples-space-custom-lengths.txt'),
   spaceCustomFullwidthPairs: fixturePath('examples-space-custom-fullwidth-pairs.txt'),
@@ -258,6 +280,13 @@ pass = runTest(mdEitherNormalizeSpace, testData.astralNormalizeSpace, pass);
 pass = runTest(mdSpaceHalf, testData.spaceHalf, pass);
 pass = runTest(mdSpaceFull, testData.spaceFull, pass);
 pass = runTest(mdSpaceHalfEither, testData.spaceHalfEither, pass);
+for (const removed of [false, true]) {
+  const processor = mdit({ html: true });
+  if (removed) processor.use(removeSoftbreaksForTest);
+  processor.use(sampleInline).use(cjkBreaks, removedBreaksOptions);
+  pass = runTest(processor, testData.spaceInline, pass);
+}
+pass = runTest(mdSpaceLiteral, testData.spaceLiteral, pass);
 pass = runTest(mdSpaceCustomTargets, testData.spaceCustom, pass);
 pass = runTest(mdSpaceCustomLengths, testData.spaceCustomLengths, pass);
 pass = runTest(mdSpaceCustomFullwidthPairs, testData.spaceCustomFullwidthPairs, pass);
@@ -317,6 +346,49 @@ pass = runDirectTest(
   '<p>🈂 A</p>\n',
   pass
 );
+pass = runAssertionTest('inline-elements-with-and-without-inline-rules', () => {
+  const literal = mdit().use(cjkBreaks, removedBreaksOptions);
+  assert.strictEqual(literal.renderInline('注意！\n$x$'), '注意！ $x$');
+  assert.strictEqual(literal.renderInline('注意！$x$\n次'), '注意！$x$次');
+  assert.strictEqual(literal.renderInline('注意！\n<br>次'), '注意！ &lt;br&gt;次');
+  assert.strictEqual(literal.renderInline('注意！\n\n次'), '注意！ 次');
+  assert.strictEqual(literal.renderInline('漢\n'), '漢');
+  assert.strictEqual(literal.renderInline('\n漢'), '漢');
+  assert.strictEqual(literal.renderInline('A\n'), 'A\n');
+  assert.strictEqual(literal.renderInline('$注意！\n上$'), '$注意！ 上$');
+  assert.strictEqual(literal.renderInline('&amp;！\nabcdef'), '&amp;！ abcdef');
+
+  const markerless = mdit().use(sampleInline, '$', false).use(cjkBreaks, removedBreaksOptions);
+  assert.strictEqual(markerless.renderInline('注意！\n$x$'), '注意！ <var>x</var>');
+  assert.strictEqual(markerless.renderInline('注意！$x$\n次'), '注意！<var>x</var>次');
+  assert.strictEqual(markerless.renderInline('$注意！\n上$注意！`上`'), '<var>注意！ 上</var>注意！<code>上</code>');
+
+  const source = '注意！\n%x%注意！%x%\n次';
+  for (const first of [true, false]) {
+    const parser = mdit();
+    if (first) parser.use(sampleInline, '%');
+    parser.use(cjkBreaks, { ...removedBreaksOptions, normalizeSoftBreaks: true });
+    if (!first) parser.use(sampleInline, '%');
+    assert.strictEqual(parser.renderInline(source), '注意！ <var>x</var>注意！<var>x</var>次');
+    assert.strictEqual(parser.renderInline('注意！\n$x$'), '注意！ $x$');
+    assert.strictEqual(parser.renderInline('%注意！\n上%注意！`上`'), '<var>注意！ 上</var>注意！<code>上</code>');
+  }
+}, pass);
+pass = runAssertionTest('inline-element-boundaries-use-source-only-for-recovery', () => {
+  let skips = 0;
+  const parser = mdit({ html: true }).use(sampleInline).use(cjkBreaks, removedBreaksOptions);
+  const skipToken = parser.inline.skipToken;
+  parser.inline.skipToken = function (state) {
+    skips++;
+    return skipToken.call(this, state);
+  };
+  assert.strictEqual(parser.renderInline('注意！\n$x$'), '注意！ <var>x</var>');
+  assert.strictEqual(skips, 0);
+  const tail = '注意！$x$'.repeat(100);
+  assert.strictEqual(parser.renderInline('$上\n下$' + tail), '<var>上 下</var>' + '注意！<var>x</var>'.repeat(100));
+  assert.strictEqual(skips, 1);
+  assert.strictEqual(parser.renderInline('\\$5 $注意！\n上$注意！`上`'), '$5 <var>注意！ 上</var>注意！<code>上</code>');
+}, pass);
 const repeatedInlineCodeSource = '漢！\n`A`'.repeat(40);
 const repeatedInlineCodeHtml = '<p>' + '漢！ <code>A</code>'.repeat(40) + '</p>\n';
 pass = runAssertionTest('batched-inline-token-spacing', () => {
@@ -327,19 +399,65 @@ pass = runAssertionTest('batched-inline-token-spacing', () => {
     assert.strictEqual(mdSpaceHalfEither.render(source), expected);
   }
 }, pass);
-pass = runAssertionTest('removed-breaks-repeated-raw-misses', () => {
-  let searches = 0;
-  // Instrument only this inline source. Count work independently of clock speed.
+pass = runAssertionTest('spacing-recovery-distinguishes-inserted-and-original-text', () => {
+  const mixed = mdit().use((mdInstance) => {
+    mdInstance.core.ruler.push('erase_first_break', (state) => {
+      const children = state.tokens.find(t => t.type === 'inline').children;
+      children.find(t => t.type === 'softbreak').type = 'text';
+    });
+  }).use(cjkBreaks, { either: true, spaceAfterPunctuation: 'A' });
+  const source = '漢！\nA漢！\nA`上\n下`';
+  assert.strictEqual(mixed.render(source), '<p>漢！AA漢！AA<code>上 下</code></p>\n');
+
+  // The inserted text itself may match a target on the left of a boundary.
+  const punctuation = mdit().use(cjkBreaks, { either: true, spaceAfterPunctuation: '！' });
+  assert.strictEqual(punctuation.render('&amp;！\nA`上\n下`'), '<p>&amp;！！A<code>上 下</code></p>\n');
+  const spaceTarget = mdit().use(cjkBreaks, {
+    either: true, spaceAfterPunctuation: 'half', spaceAfterPunctuationTargetsAdd: [' ']
+  });
+  assert.strictEqual(spaceTarget.render('漢！\nA`上 \nA`'), '<p>漢！ A<code>上  A</code></p>\n');
+}, pass);
+// Count source lookups independently of clock speed.
+const trackSourceSearches = (processor, onSearch) => {
   class TrackedSource extends String {
     indexOf(needle, start) {
-      if (needle === '漢！' || needle === '&！') searches++;
+      onSearch(needle);
       return super.indexOf(needle, start);
     }
   }
-  const processor = mdit().use(removeSoftbreaksForTest).use(cjkBreaks, removedBreaksOptions);
   processor.core.ruler.before('cjk_breaks', 'track_raw_searches', (state) => {
     const inline = state.tokens.find(token => token.type === 'inline');
     inline.content = new TrackedSource(inline.content);
+  });
+};
+pass = runAssertionTest('spacing-recovery-stops-after-last-source-newline', () => {
+  let searches = 0;
+  const processor = mdit().use(cjkBreaks, removedBreaksOptions);
+  trackSourceSearches(processor, (needle) => {
+    if (needle !== '\n') searches++;
+  });
+  const tail = '漢！`A`'.repeat(100);
+  for (const prefix of ['`上\n下`', '![上\n下](x)', '[図](x "上\n下")']) {
+    searches = 0;
+    assert.strictEqual(processor.render(prefix + tail), mdPlain.render(prefix + tail));
+    assert.ok(searches < 10, 'Unexpected searches in the same-line tail: ' + searches);
+  }
+}, pass);
+pass = runAssertionTest('removed-breaks-reuse-verified-html', () => {
+  const processor = mdit({ html: true }).use(removeSoftbreaksForTest).use(cjkBreaks, removedBreaksOptions);
+  let repeatedSearches = 0;
+  trackSourceSearches(processor, (needle) => {
+    if (needle === '</em>' || needle === '</span>' || needle === '<i>') repeatedSearches++;
+  });
+  const source = '<span><em>注意！</em></span>\n<i>次</i>'.repeat(40);
+  assert.strictEqual(processor.renderInline(source), source.replaceAll('\n', ' '));
+  assert.strictEqual(repeatedSearches, 0);
+}, pass);
+pass = runAssertionTest('removed-breaks-repeated-raw-misses', () => {
+  let searches = 0;
+  const processor = mdit().use(removeSoftbreaksForTest).use(cjkBreaks, removedBreaksOptions);
+  trackSourceSearches(processor, (needle) => {
+    if (needle === '漢！' || needle === '&！') searches++;
   });
 
   const count = 80;
