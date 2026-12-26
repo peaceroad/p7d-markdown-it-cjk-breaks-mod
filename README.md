@@ -35,7 +35,7 @@ The options below are extensions added by this project:
 - `normalizeSoftBreaks`  
   Type: `boolean`  
   Default: `false`  
-  Split `text` tokens at line endings that another plugin has folded into the text. Line feeds decoded from character references stay in the text.
+  Split `text` tokens at line endings that an earlier rule folded into the text. Ignore empty `text` tokens when checking the characters on either side of a break. Line feeds decoded from character references stay in the text.
 - `spaceAfterPunctuation`  
   Type: `'half' | 'full' | string`  
   Default: disabled  
@@ -43,7 +43,7 @@ The options below are extensions added by this project:
 - `spaceAfterPunctuationTargets`  
   Type: `string | string[] | [] | null | false`  
   Default: `['！', '？', '⁉', '！？', '？！', '!?', '?!', '.', ':']`  
-  Replace the target sequence set. `[]`, `null`, or `false` explicitly disable target matching.
+  Replace the default targets. Set this option to `[]`, `''`, `null` or `false` to disable punctuation spacing, even when `spaceAfterPunctuationTargetsAdd` supplies targets. Break removal still follows the usual rules.
 - `spaceAfterPunctuationTargetsAdd`  
   Type: `string | string[]`  
   Default: unset  
@@ -51,7 +51,7 @@ The options below are extensions added by this project:
 - `spaceAfterPunctuationTargetsRemove`  
   Type: `string | string[]`  
   Default: unset  
-  Remove sequences from the resolved target list.
+  Remove sequences after applying `spaceAfterPunctuationTargetsAdd`.
 
 ## Punctuation Spacing Examples
 
@@ -87,19 +87,26 @@ mdCustom.render('Hello??\n世界');
 
 ## Softbreak Normalization Example
 
+In `**漢**\n字`, markdown-it leaves an empty `text` token between the closing `**` and the soft break. Both visible characters are CJK. With normalization off, the empty token preserves the break even with `either: true`.
+
 ```js
 import MarkdownIt from 'markdown-it';
 import cjkBreaks from '@peaceroad/markdown-it-cjk-breaks-mod';
 
-const md = MarkdownIt({ html: true }).use(cjkBreaks, {
+const source = '**漢**\n字';
+const basic = MarkdownIt().use(cjkBreaks, { either: true });
+const normalized = MarkdownIt().use(cjkBreaks, {
   either: true,
   normalizeSoftBreaks: true
 });
 
-md.render('**漢**\nb');
-// <p><strong>漢</strong>b</p>
+basic.render(source);
+// '<p><strong>漢</strong>\n字</p>\n'
 
-md.render('文&#10;abc\n別');
+normalized.render(source);
+// '<p><strong>漢</strong>字</p>\n'
+
+normalized.render('文&#10;abc\n別');
 // '<p>文\nabc別</p>\n'
 ```
 
@@ -116,13 +123,14 @@ md.render('文&#10;abc\n別');
 
 ## Compatibility
 
-- A core rule records line feeds from character references before markdown-it joins text tokens. If another rule changes the text or inline structure so those positions cannot be verified, the plugin leaves line feeds in the affected inline text alone. It still processes explicit `softbreak` tokens. It cannot restore characters that another rule has already replaced.
+- Keep `cjk_entity_newlines` before markdown-it's `text_join` rule. Moving `text_join` ahead of it can erase the information needed to distinguish a decoded line feed from a Markdown line ending.
+- If another rule changes the text or inline structure after the plugin records these positions, the plugin checks the mapping again. When it cannot verify the positions, it preserves line feeds in the affected text and still processes explicit `softbreak` tokens.
 - Module format: ESM (`"type": "module"`).
 - The current development and compatibility matrix targets markdown-it 15.
 - Runtime: works in Node.js ESM environments and browser/VSCode bundling setups that support ESM dependencies.
 - Runtime plugin code uses no Node-only APIs (`fs`, `path`, etc.); those are confined to tests.
 - Plugin installation is `first-install-wins`: repeated `.use(cjkBreaks, newOptions)` on the same `MarkdownIt` instance is ignored. Recreate the instance to change options.
-- For plugin chains that rewrite inline text (for example `@peaceroad/markdown-it-strong-ja`), prefer `normalizeSoftBreaks: true` for stable behavior.
+- Use `normalizeSoftBreaks: true` when an earlier plugin folds `softbreak` tokens into `text` as line feeds (`\n`). Normalization cannot recover a line ending that another plugin already replaced with a space or deleted.
 
 ## Upstream And Credits
 
