@@ -7,9 +7,11 @@ const IDEOGRAPHIC_SPACE = '\u3000';
 const SPACE_INSERTION_REBUILD_THRESHOLD = 32;
 const DEFAULT_PUNCTUATION_TARGETS = ['！', '？', '⁉', '！？', '？！', '!?', '?!', '.', ':'];
 const DEFAULT_PUNCTUATION_CONFIG = create_punctuation_config(DEFAULT_PUNCTUATION_TARGETS);
+const UNVERIFIED_LFS = Symbol('cjk.unverified');
+const ENTITY_NEWLINES = Symbol('cjk.entityNewlines');
 const INSTALL_FLAG = Symbol.for('@peaceroad/markdown-it-cjk-breaks-mod/installed');
 /* eslint-disable max-len */
-// require('unicode-10.0.0/Script/Hangul/regex')
+// Unicode 10 Script=Hangul ranges.
 const HANGUL_RE = /[\u1100-\u11FF\u302E\u302F\u3131-\u318E\u3200-\u321E\u3260-\u327E\uA960-\uA97C\uAC00-\uD7A3\uD7B0-\uD7C6\uD7CB-\uD7FB\uFFA0-\uFFBE\uFFC2-\uFFC7\uFFCA-\uFFCF\uFFD2-\uFFD7\uFFDA-\uFFDC]/;
 /* eslint-enable max-len */
 const HTML_BOUNDARY_RE = /^<(?:(br|hr)|img|input|embed|audio|video|canvas|iframe|object|svg|math)(?=[\s/>])/i;
@@ -109,15 +111,17 @@ function allows_spacing(ch, width) {
 }
 
 
-function is_softbreak(token) {
-  return token.type === 'softbreak' || (token.type === 'text' && token.content === '\n');
+function is_softbreak(token, lfInfo) {
+  if (token.type === 'softbreak') return true;
+  if (token.type !== 'text' || token.content !== '\n' || lfInfo === UNVERIFIED_LFS) return false;
+  return !lfInfo || !lfInfo.entities.has(lfInfo.offsets.get(token));
 }
 
 
 // Spacing follows visible inline elements. Width checks still use text.
 // HTML wrappers, comments and closing delimiters carry no text themselves.
-function inline_role(token) {
-  if (is_softbreak(token) || token.type === 'hardbreak') return 'break';
+function inline_role(token, lfInfo) {
+  if (is_softbreak(token, lfInfo) || token.type === 'hardbreak') return 'break';
   if (token.type === 'text') return token.content ? 'text' : 'markup';
   if (token.hidden || token.nesting === -1) return 'markup';
   if (token.nesting === 1) return 'open';
@@ -134,24 +138,107 @@ function inline_role(token) {
 
 // The first visible item must follow the removed break. An intervening
 // object ends the match even if the width lookahead reached a later word.
-function has_spacing_content(tokens, idx, breakIdx = -1, nextText = tokens.length) {
+function has_spacing_content(tokens, idx, lfInfo, breakIdx = -1, nextText = tokens.length) {
   for (; idx < nextText; idx++) {
     if (idx === breakIdx) continue;
-    var role = inline_role(tokens[idx]);
+    var role = inline_role(tokens[idx], lfInfo);
     if (role === 'atom' || role === 'text') return idx > breakIdx;
     // Consecutive soft breaks share a text lookahead in the live pass.
-    if (role === 'break') return breakIdx !== -1 && is_softbreak(tokens[idx]);
+    if (role === 'break') return breakIdx !== -1 && is_softbreak(tokens[idx], lfInfo);
   }
   // The width lookahead already verified this text.
   return nextText < tokens.length;
 }
 
 
-function process_inlines(tokens, ctx, source, newlinePos, classify_width, env) {
+function is_entity_newline(token) {
+  return token.type === 'text_special' && token.info === 'entity' && token.content === '\n';
+}
+
+
+// Flatten text and soft breaks, retaining the type and content of every
+// intervening element. On replay, compare each run without a second array.
+function scan_text_runs(tokens, snapshot, offsets) {
+  var runs = snapshot.runs;
+  var run = '';
+  var idx = 0;
+  var offset = 0;
+  for (var token of tokens) {
+    if (token.type !== 'text' && token.type !== 'text_special' && token.type !== 'softbreak') {
+      if (offsets) {
+        if (runs[idx] !== run || runs[idx + 1] !== token.type || runs[idx + 2] !== token.content) return false;
+        idx += 3;
+      } else {
+        runs.push(run, token.type, token.content);
+      }
+      run = '';
+      continue;
+    }
+    var soft = token.type === 'softbreak';
+    if (!offsets) {
+      if (soft) snapshot.breaks.set(token, offset);
+      else if (is_entity_newline(token)) snapshot.entities.set(offset, token.markup);
+    } else if (token.type === 'text') {
+      // A removed break can survive as empty text at its original position.
+      if (!token.content && snapshot.breaks.get(token) === offset) soft = true;
+      if (token.content && token.content.includes('\n')) offsets.set(token, offset);
+    }
+    var part = soft ? '\n' : token.content || '';
+    run += part;
+    offset += part.length;
+  }
+  if (offsets) return idx === runs.length - 1 && runs[idx] === run;
+  runs.push(run);
+}
+
+
+// Capture the host's decoded LF tokens before text_join loses their origin.
+// No token or source changes. Only affected inlines need a snapshot.
+function remember_entity_newlines(state) {
+  if (!state || !state.src || !state.src.includes('&') || !state.src.includes('\n')) return;
+  var records;
+  for (var inline of state.tokens) {
+    if (inline.type !== 'inline' || !inline.content) continue;
+    if (!inline.content.includes('&') || !inline.content.includes('\n')) continue;
+    if (!inline.children || !inline.children.some(is_entity_newline)) continue;
+
+    var snapshot = { runs: [], entities: new Map(), breaks: new Map() };
+    scan_text_runs(inline.children, snapshot);
+    if (!records) records = state[ENTITY_NEWLINES] = new Map();
+    records.set(inline, snapshot);
+    // Copied blocks can still be verified against a unique source.
+    records.set(inline.content, records.has(inline.content) ? null : snapshot);
+  }
+}
+
+
+// Match the complete inline before using any offsets. When an earlier
+// rule changed the text, process explicit soft breaks only.
+function match_entity_newlines(tokens, snapshot) {
+  if (!snapshot) return UNVERIFIED_LFS;
+  var offsets = new Map();
+  if (!scan_text_runs(tokens, snapshot, offsets)) return UNVERIFIED_LFS;
+  return { offsets, entities: snapshot.entities };
+}
+
+
+// Use the original spelling only for source checks, never as output.
+function source_text(token, lfInfo) {
+  var text = token.content;
+  if (!lfInfo || lfInfo === UNVERIFIED_LFS) return text;
+  var offset = lfInfo.offsets.get(token);
+  if (offset === undefined) return text;
+  return text.replace(/\n/g, function (lf, i) {
+    return lfInfo.entities.get(offset + i) || lf;
+  });
+}
+
+
+function process_inlines(tokens, ctx, source, newlinePos, classify_width, env, lfInfo) {
   var either = ctx.either;
   var normalize = ctx.normalizeSoftBreaks;
   var config = ctx.punctuationConfig;
-  if (normalize) normalize_text_tokens(tokens);
+  if (normalize && lfInfo !== UNVERIFIED_LFS) normalize_text_tokens(tokens, lfInfo);
   if (tokens.length === 1) {
     if (config && tokens[0].type === 'text') {
       apply_single_text_token_spacing(tokens[0], source, newlinePos, ctx.punctuationSpace, config);
@@ -159,7 +246,7 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width, env) {
     return;
   }
 
-  var limit = config ? spacing_limit(tokens, config) : 0;
+  var limit = config ? spacing_limit(tokens, config, lfInfo) : 0;
   if (limit < 0) return;
   if (!limit) newlinePos = -1;
   var lastText = '';
@@ -174,7 +261,7 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width, env) {
 
   for (var i = 0; i < tokens.length; i++) {
     var token = tokens[i];
-    var isBreak = is_softbreak(token);
+    var isBreak = is_softbreak(token, lfInfo);
     if (isBreak) {
       // Consecutive breaks share the same following text. Scan each gap once.
       if (nextIdx <= i) {
@@ -206,12 +293,12 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width, env) {
         if (limit && punctuationIdx !== -1 && matches_punctuation_sequence(lastText, config, last)) {
           if (allows_spacing(next, nextWidth)) {
             if ((punctuationIdx === i - 1 && nextIdx === i + 1) ||
-                has_spacing_content(tokens, punctuationIdx + 1, i, nextIdx)) {
+                has_spacing_content(tokens, punctuationIdx + 1, lfInfo, i, nextIdx)) {
               token.content = ctx.punctuationSpace;
             }
           } else if (newlinePos !== -1) {
             // Match this exact break. A later line can have the same punctuation and markup.
-            var info = find_spacing_boundary(tokens, punctuationIdx, null, i);
+            var info = find_spacing_boundary(tokens, punctuationIdx, null, lfInfo, i);
             if (info && !info.after) {
               // Only a live break can locate an unmarked leaf.
               token.content = ctx.punctuationSpace;
@@ -257,7 +344,7 @@ function process_inlines(tokens, ctx, source, newlinePos, classify_width, env) {
 
   // A rule removed breaks or an inline element absorbed newlines.
   // Recheck tentative insertions against the original source in order.
-  if (newlinePos !== -1) insertions = find_missing_spaces(tokens, source, ctx, replacements, limit, env);
+  if (newlinePos !== -1) insertions = find_missing_spaces(tokens, source, ctx, replacements, limit, env, lfInfo);
   if (insertions) apply_space_insertions(tokens, insertions, ctx.punctuationSpace);
 }
 
@@ -284,78 +371,68 @@ function skip_embedded_newlines(source, newlinePos, content, title) {
 }
 
 
-function normalize_text_tokens(tokens) {
-  var normalized = null;
-  var start;
-  for (var idx = 0; idx < tokens.length; idx++) {
-    var token = tokens[idx];
+function normalize_text_tokens(tokens, lfInfo) {
+  var input = tokens;
+  var idx = 0;
+  while (idx < input.length) {
+    var token = input[idx++];
     var pos = token.type === 'text' && token.content ? token.content.indexOf('\n') : -1;
+    var offset = 0;
+    if (pos !== -1 && lfInfo) {
+      offset = lfInfo.offsets.get(token);
+      pos = skip_entity_newlines(token.content, pos, lfInfo, offset);
+    }
     if (pos === -1) {
-      if (normalized) normalized.push(token);
+      if (input !== tokens) tokens.push(token);
       continue;
     }
 
-    if (!normalized) {
-      start = idx;
-      normalized = [];
+    // Keep the prefix in place. Save only the unread input, never the
+    // expanded output, and keep writing into the original children array.
+    if (input === tokens) {
+      input = tokens.slice(idx);
+      tokens.length = idx - 1;
+      idx = 0;
     }
-    append_split_text_token(normalized, token, pos);
-  }
-
-  if (normalized) {
-    for (var j = 0; j < normalized.length; j++) tokens[start + j] = normalized[j];
+    append_split_text_token(tokens, token, pos, lfInfo, offset);
   }
 }
 
 
-function append_split_text_token(target, token, pos) {
-  var TokenConstructor = token.constructor;
+function skip_entity_newlines(text, pos, lfInfo, offset) {
+  while (pos !== -1 && lfInfo.entities.has(offset + pos)) pos = text.indexOf('\n', pos + 1);
+  return pos;
+}
+
+
+function append_split_text_token(target, token, pos, lfInfo, offset) {
   var content = token.content;
   var start = 0;
-  var reusedToken = false;
-
-  function push_text_part(text) {
-    if (!reusedToken) {
-      token.content = text;
-      target.push(token);
-      reusedToken = true;
-      return;
+  var reused = false;
+  for (;;) {
+    var end = pos === -1 ? content.length : pos;
+    if (end > start) {
+      var part = reused ? clone_split_token(token, false) : token;
+      part.content = content.slice(start, end);
+      if (lfInfo && start && part.content.includes('\n')) lfInfo.offsets.set(part, offset + start);
+      target.push(part);
+      reused = true;
     }
-    target.push(clone_text_token(TokenConstructor, token, text));
-  }
-
-  for (; pos !== -1; pos = content.indexOf('\n', start)) {
-    if (pos > start) push_text_part(content.slice(start, pos));
-
-    target.push(create_softbreak_token(TokenConstructor, token));
+    if (pos === -1) return;
+    target.push(clone_split_token(token, true));
     start = pos + 1;
+    if (start === content.length) return;
+    pos = content.indexOf('\n', start);
+    if (lfInfo) pos = skip_entity_newlines(content, pos, lfInfo, offset);
   }
-
-  if (start < content.length) push_text_part(content.slice(start));
 }
 
 
-function clone_text_token(TokenConstructor, source, text) {
-  var cloned = new TokenConstructor('text', source.tag, 0);
-  copy_token_base(cloned, source);
-  cloned.markup = source.markup;
-  cloned.info = source.info;
-  cloned.content = text;
-  return cloned;
-}
-
-
-function create_softbreak_token(TokenConstructor, source) {
-  var softbreak = new TokenConstructor('softbreak', '', 0);
-  copy_token_base(softbreak, source);
-  softbreak.content = '';
-  softbreak.markup = '';
-  softbreak.info = '';
-  return softbreak;
-}
-
-
-function copy_token_base(target, source) {
+function clone_split_token(source, soft) {
+  var target = new source.constructor(soft ? 'softbreak' : 'text', soft ? '' : source.tag, 0);
+  target.markup = soft ? '' : source.markup;
+  target.info = soft ? '' : source.info;
+  if (soft) target.content = '';
   target.level = source.level;
   target.meta = clone_token_meta(source.meta);
   target.block = source.block;
@@ -363,6 +440,7 @@ function copy_token_base(target, source) {
   target.children = source.children;
   target.attrs = source.attrs ? source.attrs.slice() : source.attrs;
   target.map = source.map ? source.map.slice() : source.map;
+  return target;
 }
 
 
@@ -439,17 +517,17 @@ function skip_link_tail(source, pos, helpers) {
 // Exclusive upper bound for possible left fragments. Stop at the last
 // break or target. With neither, even the main pass can be skipped unless
 // the final token itself is a soft break.
-function spacing_limit(tokens, config) {
+function spacing_limit(tokens, config, lfInfo) {
   for (var i = tokens.length - 2; i >= 0; i--) {
     var token = tokens[i];
-    if (is_softbreak(token) || token.type === 'hardbreak') return i;
+    if (is_softbreak(token, lfInfo) || token.type === 'hardbreak') return i;
     if (token.type === 'text' && token.content && matches_punctuation_sequence(token.content, config)) return i + 1;
   }
-  return is_softbreak(tokens[tokens.length - 1]) ? 0 : -1;
+  return is_softbreak(tokens[tokens.length - 1], lfInfo) ? 0 : -1;
 }
 
 
-function find_missing_spaces(tokens, source, ctx, replacements, limit, env) {
+function find_missing_spaces(tokens, source, ctx, replacements, limit, env, lfInfo) {
   var config = ctx.punctuationConfig;
   var cursor = 0;
   var lastNewline = source.lastIndexOf('\n');
@@ -472,7 +550,7 @@ function find_missing_spaces(tokens, source, ctx, replacements, limit, env) {
         var labelEnd = source.indexOf('](', cursor);
         if (labelEnd !== -1) cursor = skip_link_tail(source, labelEnd + 1, ctx.md.helpers);
         inlineLink = false;
-      } else if (inline_role(current) === 'atom') {
+      } else if (inline_role(current, lfInfo) === 'atom') {
         if (!current.markup) break;
         if (!inlineState) inlineState = new ctx.md.inline.State(source, ctx.md, env, []);
         cursor = skip_inline_atom(inlineState, cursor, current.markup, lastNewline);
@@ -483,8 +561,8 @@ function find_missing_spaces(tokens, source, ctx, replacements, limit, env) {
     if (!current.content || (replacements && replacements[idx])) continue;
     if (!matches_punctuation_sequence(current.content, config)) continue;
 
-    var info = find_spacing_boundary(tokens, idx, replacements);
-    var before = info ? info.before : current.content;
+    var info = find_spacing_boundary(tokens, idx, replacements, lfInfo);
+    var before = info ? info.before : source_text(current, lfInfo);
 
     // The cursor only advances. A failed search is still a miss for every
     // shorter suffix. Null means the left fragment itself was absent.
@@ -549,14 +627,14 @@ function markup_fragment(token) {
 }
 
 
-function find_spacing_boundary(tokens, startIdx, replacements, breakIdx = -1) {
-  var before = tokens[startIdx].content;
+function find_spacing_boundary(tokens, startIdx, replacements, lfInfo, breakIdx = -1) {
+  var before = source_text(tokens[startIdx], lfInfo);
   var firstTag = -1;
   for (var idx = startIdx + 1; idx < tokens.length; idx++) {
     var token = tokens[idx];
     if (token.type === 'text' && !token.content) continue;
     if (replacements && replacements[idx]) return null;
-    var role = inline_role(token);
+    var role = inline_role(token, lfInfo);
     if (role === 'break') return null;
 
     if (role === 'markup') {
@@ -566,7 +644,7 @@ function find_spacing_boundary(tokens, startIdx, replacements, breakIdx = -1) {
       if (firstTag === -1) before += markup_fragment(token);
       continue;
     }
-    if (idx < breakIdx || (role === 'open' && !has_spacing_content(tokens, idx + 1))) return null;
+    if (idx < breakIdx || (role === 'open' && !has_spacing_content(tokens, idx + 1, lfInfo))) return null;
     if (firstTag !== -1 && breakIdx !== -1) {
       return { index: firstTag, before: before, after: tokens[firstTag].content };
     }
@@ -576,7 +654,7 @@ function find_spacing_boundary(tokens, startIdx, replacements, breakIdx = -1) {
       if (!token || token.type !== 'text' || !token.content) return null;
     }
     if (token.type === 'text' && WHITESPACE_RE.test(token.content[0])) return null;
-    var after = derive_after_fragment(token);
+    var after = token.type === 'text' ? source_text(token, lfInfo) : derive_after_fragment(token);
     if (!after && (role !== 'atom' || breakIdx === -1)) return null;
     var alt = token.type === 'code_inline' && token.markup ? token.content : '';
     return { index: idx, before: before, after: after, alt: alt, firstTag: firstTag };
@@ -612,7 +690,7 @@ function matches_after_fragment(source, pos, info) {
 
 
 function derive_after_fragment(token) {
-  if (token.type === 'text' || token.type === 'html_inline' || token.type === 'inline') return token.content;
+  if (token.type === 'html_inline' || token.type === 'inline') return token.content;
   if (token.type === 'image') return '![';
   if (token.type === 'link_open') return token.markup === 'autolink' ? '<' : token.markup || '[';
   return token.markup;
@@ -744,6 +822,7 @@ export default function cjk_breaks_plugin(md, opts) {
       return width;
     }
 
+    var records = state[ENTITY_NEWLINES];
     for (var blkIdx = state.tokens.length - 1; blkIdx >= 0; blkIdx--) {
       var inlineToken = state.tokens[blkIdx];
       if (inlineToken.type !== 'inline') continue;
@@ -751,10 +830,18 @@ export default function cjk_breaks_plugin(md, opts) {
       var source = inlineToken.content;
       if (!source) continue;
       var newlinePos = source.indexOf('\n');
-      if (newlinePos !== -1) process_inlines(inlineToken.children, ctx, source, newlinePos, classify_width, state.env);
+      if (newlinePos === -1) continue;
+      var saved = records && (records.get(inlineToken) || records.get(source));
+      var lfInfo = saved === undefined ? null : match_entity_newlines(inlineToken.children, saved);
+      process_inlines(inlineToken.children, ctx, source, newlinePos, classify_width, state.env, lfInfo);
     }
   }
 
-  md.core.ruler.push('cjk_breaks', cjk_breaks);
+  var ruler = md.core.ruler;
+  // A failed push can leave the observer installed on a retry.
+  if (ruler.before && (!ruler.getRules || !ruler.getRules('').includes(remember_entity_newlines))) {
+    ruler.before('text_join', 'cjk_entity_newlines', remember_entity_newlines);
+  }
+  ruler.push('cjk_breaks', cjk_breaks);
   md[INSTALL_FLAG] = true;
 }

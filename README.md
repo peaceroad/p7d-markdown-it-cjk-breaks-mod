@@ -35,7 +35,7 @@ The options below are extensions added by this project:
 - `normalizeSoftBreaks`  
   Type: `boolean`  
   Default: `false`  
-  Split newline-containing `text` tokens into explicit `softbreak` tokens before processing. Useful with plugins that rewrite inline tokens.
+  Split `text` tokens at line endings that another plugin has folded into the text. Line feeds decoded from character references stay in the text.
 - `spaceAfterPunctuation`  
   Type: `'half' | 'full' | string`  
   Default: disabled  
@@ -98,10 +98,14 @@ const md = MarkdownIt({ html: true }).use(cjkBreaks, {
 
 md.render('**漢**\nb');
 // <p><strong>漢</strong>b</p>
+
+md.render('文&#10;abc\n別');
+// '<p>文\nabc別</p>\n'
 ```
 
 ## Behavior Notes
 
+- `&#10;`, `&#xA;` and `&NewLine;` produce literal line feeds in the HTML, even when `breaks: true`. Only the Markdown line ending after `abc` is removed in the example above. This distinction also applies with `normalizeSoftBreaks: false`.
 - Break suppression follows CSS Text Level 3 style rules used by upstream: ZWSP-adjacent breaks are removed first; otherwise width-class checks are applied with Hangul exclusion.
 - Emphasis/strike delimiter parsing is left to upstream markdown-it, including its code-point-aware astral-character flanking checks. This plugin runs later as a core token transform and keeps parity with plain markdown-it whenever no CJK break is removed.
 - Adjacent inline characters are read as Unicode code points, not as isolated UTF-16 code units. Astral Han characters such as `𠀋` are treated through their East Asian Width class and therefore participate in CJK break suppression. Emoji/symbols are not treated as Japanese/CJK context unconditionally; only the existing `F`/`W`/`H` width-class rule can make them participate.
@@ -112,6 +116,7 @@ md.render('**漢**\nb');
 
 ## Compatibility
 
+- A core rule records line feeds from character references before markdown-it joins text tokens. If another rule changes the text or inline structure so those positions cannot be verified, the plugin leaves line feeds in the affected inline text alone. It still processes explicit `softbreak` tokens. It cannot restore characters that another rule has already replaced.
 - Module format: ESM (`"type": "module"`).
 - The current development and compatibility matrix targets markdown-it 15.
 - Runtime: works in Node.js ESM environments and browser/VSCode bundling setups that support ESM dependencies.

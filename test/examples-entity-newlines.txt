@@ -1,0 +1,64 @@
+[Markdown]
+日&#10;本！
+![図](x)
+[HTML]
+<p>日
+本！ <img src="x" alt="図"></p>
+
+[Markdown]
+*例*文&#10;abc
+[HTML]
+<p><em>例</em>文
+abc</p>
+
+[Markdown]
+*例*文&#10;abc
+
+別
+[HTML]
+<p><em>例</em>文
+abc</p>
+<p>別</p>
+
+[Markdown]
+*例*文&#10;abc
+別
+[HTML]
+<p><em>例</em>文
+abc別</p>
+
+[Markdown]
+**文**&#xA;**a**
+別
+[HTML]
+<p><strong>文</strong>
+<strong>a</strong>別</p>
+
+[Markdown]
+文！&NewLine;abc
+別
+[HTML]
+<p>文！
+abc別</p>
+
+[Markdown]
+文&#10;abc
+文！
+![図](x)
+[HTML]
+<p>文
+abc文！ <img src="x" alt="図"></p>
+
+[Markdown]
+注意！
+**&#10;**
+[HTML]
+<p>注意！ <strong>
+</strong></p>
+
+[Markdown]
+文&#10;abc `A
+B`
+[HTML]
+<p>文
+abc <code>A B</code></p>

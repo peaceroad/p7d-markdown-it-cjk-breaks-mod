@@ -161,6 +161,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixturePath = (...parts) => path.join(__dirname, ...parts);
 
 const testData = {
+  entityNewlines: fixturePath('examples-entity-newlines.txt'),
   standard: fixturePath('examples-standard.txt'),
   htmlFalse: fixturePath('html-false', 'examples-html-false.txt'),
   htmlFalseEither: fixturePath('html-false', 'examples-html-false-either.txt'),
@@ -277,6 +278,7 @@ pass = runTest(mdEither, testData.either, pass);
 pass = runTest(md, testData.astralDefault, pass);
 pass = runTest(mdEither, testData.astralEither, pass);
 pass = runTest(mdEitherNormalizeSpace, testData.astralNormalizeSpace, pass);
+pass = runTest(mdEitherNormalizeSpace, testData.entityNewlines, pass);
 pass = runTest(mdSpaceHalf, testData.spaceHalf, pass);
 pass = runTest(mdSpaceFull, testData.spaceFull, pass);
 pass = runTest(mdSpaceHalfEither, testData.spaceHalfEither, pass);
@@ -388,6 +390,8 @@ pass = runAssertionTest('inline-element-boundaries-use-source-only-for-recovery'
   assert.strictEqual(parser.renderInline('$上\n下$' + tail), '<var>上 下</var>' + '注意！<var>x</var>'.repeat(100));
   assert.strictEqual(skips, 1);
   assert.strictEqual(parser.renderInline('\\$5 $注意！\n上$注意！`上`'), '$5 <var>注意！ 上</var>注意！<code>上</code>');
+  assert.strictEqual(parser.renderInline('注意！\n<i>`x`</i>'), '注意！ <i><code>x</code></i>');
+  assert.strictEqual(parser.renderInline('注意！![図](x)\n`a`'), '注意！<img src="x" alt="図"><code>a</code>');
 }, pass);
 const repeatedInlineCodeSource = '漢！\n`A`'.repeat(40);
 const repeatedInlineCodeHtml = '<p>' + '漢！ <code>A</code>'.repeat(40) + '</p>\n';
@@ -663,6 +667,145 @@ pass = runAssertionTest('markdown-it-15-public-api-and-reference-metadata', () =
   assert.strictEqual(insertedSpace.meta, null);
   assert.strictEqual(insertedSpace.level, linkOpen.level);
   assert.strictEqual(mdRemovedBreaksSpace.render(source), '<p>漢！ <a href="/url">label</a></p>\n');
+}, pass);
+pass = runAssertionTest('entity-lf-is-text-with-or-without-normalization', () => {
+  assert.strictEqual(md.renderInline('*漢*&#10;*字*\n次'), '<em>漢</em>\n<em>字</em>次');
+  for (const normalizeSoftBreaks of [false, true]) {
+    const parser = mdit({ breaks: true }).use(cjkBreaks, {
+      either: true, normalizeSoftBreaks, spaceAfterPunctuation: 'full'
+    });
+    for (const ref of ['&#10;', '&#0000010;', '&#xA;', '&#X00000a;', '&NewLine;']) {
+      assert.strictEqual(parser.renderInline('A' + ref + 'B\r\nC'), 'A\nB<br>\nC');
+      assert.strictEqual(parser.renderInline('文！' + ref + 'A\\\n別'), '文！\nA<br>\n別');
+      assert.strictEqual(parser.renderInline('文！' + ref + 'A  \n別'), '文！\nA<br>\n別');
+      assert.strictEqual(parser.renderInline('**文**' + ref + '**a**\n別'), '<strong>文</strong>\n<strong>a</strong>別');
+      assert.strictEqual(parser.renderInline('文' + ref + 'A\n文！\n![図](x)'), '文\nA文！　<img src="x" alt="図">');
+    }
+    assert.strictEqual(parser.renderInline('日\n本'), '日本');
+    assert.strictEqual(parser.renderInline('日&#10;本\n語'), '日\n本語');
+  }
+  for (const parser of [mdStrongJaSpace, mdStrongJaSpaceLate]) {
+    assert.strictEqual(parser.renderInline('**文**&#10;**a**\n別'), '<strong>文</strong>\n<strong>a</strong>別');
+  }
+}, pass);
+
+// Model an earlier rule that joins adjacent text and soft breaks, keeping
+// each real line ending in the resulting text. Leave opaque tokens alone.
+const foldSoftbreaksForTest = (parser) => {
+  parser.core.ruler.push('fold_softbreaks_for_test', (state) => {
+    for (const inline of state.tokens) {
+      if (inline.type !== 'inline') continue;
+      const children = [];
+      for (const child of inline.children) {
+        if (child.type === 'softbreak') {
+          child.type = 'text';
+          child.content = '\n';
+        }
+        const last = children[children.length - 1];
+        if (child.type === 'text' && last && last.type === 'text') last.content += child.content;
+        else children.push(child);
+      }
+      inline.children = children;
+    }
+  });
+};
+pass = runAssertionTest('entity-lf-and-folded-softbreaks', () => {
+  const parser = mdit().use(foldSoftbreaksForTest).use(cjkBreaks, {
+    either: true, normalizeSoftBreaks: true, spaceAfterPunctuation: 'half'
+  });
+  assert.strictEqual(parser.renderInline('日&#10;本\n語'), '日\n本語');
+  assert.strictEqual(parser.renderInline('日\n本&#10;語'), '日本\n語');
+  assert.strictEqual(parser.renderInline('日\n&#10;\n語'), '日\n語');
+  assert.strictEqual(parser.renderInline('𠀋&#10;字！\nA&#xA;字\n漢'), '𠀋\n字！ A\n字漢');
+  assert.strictEqual(parser.renderInline('日&#10;本 *例* 語\n句'), '日\n本 <em>例</em> 語句');
+  assert.strictEqual(parser.renderInline('\\&#10;日\n本'), '&amp;#10;日本');
+  assert.strictEqual(parser.renderInline('`&#10;`日\n本'), '<code>&amp;#10;</code>日本');
+  assert.strictEqual(parser.renderInline('![&#10;](x)日\n本'), '<img src="x" alt="\n">日本');
+  assert.strictEqual(parser.renderInline('日&#10;本\n語\n\n日&#10;本\n語'), '日\n本語日\n本語');
+  assert.strictEqual(parser.render('日&#10;本\n語\n\n日&#10;本\n語'), '<p>日\n本語</p>\n<p>日\n本語</p>\n');
+}, pass);
+pass = runAssertionTest('normalize-multiple-text-tokens-in-place', () => {
+  const parser = mdit({ breaks: true }).use(foldSoftbreaksForTest);
+  let children, original;
+  parser.core.ruler.push('capture_folded_text', (state) => {
+    children = state.tokens[0].children;
+    original = children.slice();
+  });
+  parser.use(cjkBreaks, { normalizeSoftBreaks: true });
+  const source = '`x`A\nB&#10;C`y`D\nE`z`';
+  const tokens = parser.parseInline(source, {})[0].children;
+  assert.strictEqual(tokens, children);
+  assert.deepStrictEqual(tokens.map(t => t.content), ['x', 'A', '', 'B\nC', 'y', 'D', '', 'E', 'z']);
+  [0, 1, 4, 5, 8].forEach((idx, i) => assert.strictEqual(tokens[idx], original[i]));
+  assert.strictEqual(parser.renderInline(source), '<code>x</code>A<br>\nB\nC<code>y</code>D<br>\nE<code>z</code>');
+  assert.strictEqual(parser.renderInline('`x`\nA&#10;B\n`y`'), '<code>x</code><br>\nA\nB<br>\n<code>y</code>');
+  assert.strictEqual(parser.renderInline('`x`\n\n`y`'), '<code>x</code><br>\n<br>\n<code>y</code>');
+}, pass);
+pass = runAssertionTest('entity-lf-matches-the-whole-inline', () => {
+  const parser = mdit().use(foldSoftbreaksForTest);
+  parser.core.ruler.push('copy_inline_for_test', (state) => {
+    for (let i = 0; i < state.tokens.length; i++) {
+      const inline = state.tokens[i];
+      if (inline.type !== 'inline') continue;
+      state.tokens[i] = Object.assign(new state.Token('inline', '', 0), inline);
+      const code = inline.children.find(t => t.type === 'code_inline');
+      if (code) code.content = 'changed';
+    }
+  });
+  parser.use(cjkBreaks, { normalizeSoftBreaks: true });
+  const source = '日&#10;本\n語';
+  assert.strictEqual(parser.renderInline(source), '日\n本語');
+  assert.strictEqual(parser.renderInline(source + '`x`'), '日\n本\n語<code>changed</code>');
+  assert.strictEqual(parser.render(source + '\n\n' + source), '<p>日\n本\n語</p>\n<p>日\n本\n語</p>\n');
+}, pass);
+pass = runAssertionTest('entity-lf-with-changed-text-and-removed-breaks', () => {
+  const opts = { ...removedBreaksOptions, normalizeSoftBreaks: true };
+  const parser = mdit().use((instance) => {
+    instance.core.ruler.push('prefix_text_for_test', (state) => {
+      const inline = state.tokens.find(t => t.type === 'inline');
+      inline.children[0].content = '前' + inline.children[0].content;
+    });
+  }).use(cjkBreaks, opts);
+  assert.strictEqual(parser.renderInline('日&#10;本\n語'), '前日\n本語');
+  const removed = mdit().use(removeSoftbreaksForTest).use(cjkBreaks, opts);
+  assert.strictEqual(removed.renderInline('文&#10;abc *例* 終！\n![図](x)'), '文\nabc <em>例</em> 終！ <img src="x" alt="図">');
+  const collapsed = mdit().use(collapseTextForTest).use(cjkBreaks, opts);
+  assert.strictEqual(collapsed.renderInline('文！&#10;abc\n別'), '文！\nabc別');
+}, pass);
+pass = runAssertionTest('entity-lf-spacing-at-the-source-break', () => {
+  const left = '日&#10;本！';
+  const image = '![図](x)';
+  const html = '<img src="x" alt="図">';
+  const joined = '日\n本！' + html;
+  const spaced = '日\n本！ ' + html;
+  const code = '`' + left + '\n' + image + '`';
+  const codeHtml = '<code>日&amp;#10;本！ ![図](x)</code>';
+  for (const plugin of [null, foldSoftbreaksForTest, removeSoftbreaksForTest]) {
+    const parser = mdit();
+    if (plugin) parser.use(plugin);
+    parser.use(cjkBreaks, { ...removedBreaksOptions, normalizeSoftBreaks: true });
+    assert.strictEqual(parser.renderInline(left + image + left + '\n' + image), joined + spaced);
+    assert.strictEqual(parser.renderInline(left + '\n' + image + left + image), spaced + joined);
+    assert.strictEqual(parser.renderInline(code + left + '\n' + image + code), codeHtml + spaced + codeHtml);
+    assert.strictEqual(parser.renderInline('前\n' + left + '\n' + image), '前' + spaced);
+    assert.strictEqual(parser.renderInline(left + '\n`A`'), '日\n本！ <code>A</code>');
+    assert.strictEqual(parser.renderInline('文！\nA&#10;字'), '文！ A\n字');
+    assert.strictEqual(parser.renderInline('日&amp;本！\n' + image), '日&amp;本！' + html);
+  }
+}, pass);
+pass = runAssertionTest('entity-lf-observer-on-install-retry', () => {
+  const parser = mdit();
+  const ruler = parser.core.ruler;
+  const originalPush = ruler.push;
+  const originalCount = ruler.getRules('').length;
+  ruler.push = () => { throw new Error('registration failed'); };
+  assert.throws(() => parser.use(cjkBreaks), /registration failed/);
+  ruler.push = originalPush;
+  parser.use(cjkBreaks, { either: true, normalizeSoftBreaks: true });
+  assert.strictEqual(ruler.getRules('').length, originalCount + 2);
+  const source = '日&#10;本\n語';
+  assert.strictEqual(parser.disable('cjk_breaks').renderInline(source), mdPlain.renderInline(source));
+  assert.strictEqual(parser.enable('cjk_breaks').renderInline(source), '日\n本語');
 }, pass);
 pass = runAssertionTest('normalize-softbreak-token-metadata', () => {
   const metadataProcessor = mdit({ html: true })
