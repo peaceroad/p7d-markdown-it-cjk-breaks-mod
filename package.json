@@ -24,6 +24,6 @@
   },
   "devDependencies": {
     "@peaceroad/markdown-it-strong-ja": "^0.11.0",
-    "markdown-it": "^15.1.0"
+    "markdown-it": "^15.2.0"
   }
 }
